@@ -17,3 +17,9 @@ Without Docker, use Node 20.19+ or 22.12+ and Python 3.10+. Run `npm ci`, `npm r
 5. Reload to see the completed task persist.
 
 The first phase uses phrase matching with examples in Indian English, Hindi, and Telugu, including selected phrases that mix English with Hindi or Telugu. If the proposed action is wrong, select **Cancel or edit** and correct the transcript before reviewing it again. Browser speech recognition may use an online service and can vary with device, language, accent, and noise. Use typed requests if voice recognition fails. The app stores task records locally. This is a single-device demo with no accounts or access controls. Use sample tasks and fictional worker names. Shift handovers and wage records are outside this first workflow.
+
+## Verify the prototype
+
+After building the frontend, install the test dependencies with `python -m pip install -r tests/requirements.txt`. Run `python -m unittest discover -s tests -v` for API tests. For the browser smoke test, run `python -m playwright install chromium` and then `python -m tests.browser_smoke`. The browser check simulates speech recognition and uses a temporary SQLite database.
+
+The [preparation plan](PREPARATION.md) tracks the release evidence. GitHub Actions builds the Docker Compose service and checks assignment, completion, and persistence after restart.
