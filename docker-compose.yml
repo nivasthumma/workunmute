@@ -1,0 +1,11 @@
+services:
+  workunmute:
+    build: .
+    environment:
+      WORKUNMUTE_DB: /app/data/workunmute.sqlite3
+    ports:
+      - "127.0.0.1:${WORKUNMUTE_PORT:-8000}:8000"
+    volumes:
+      - data:/app/data
+volumes:
+  data:
