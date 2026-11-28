@@ -48,32 +48,37 @@ class Assignment(BaseModel):
     worker: str = Field(min_length=1, max_length=60)
 
 ASSIGN = (
-    r"(?:please )?assign (?P<title>.+?) to (?P<worker>.+)",
-    r"(?P<worker>.+?) को (?P<title>.+?) (?:का काम )?दो",
-    r"(?P<worker>.+?) కి (?P<title>.+?) (?:పని )?ఇవ్వండి",
+    r"(?:please )?assign (?P<title>.+?) to (?P<worker>.+?)(?: please)?",
+    r"(?P<worker>.+?) को (?P<title>.+?) (?:का काम )?(?:दो|दीजिए|assign करो)",
+    r"(?P<worker>.+?) కి (?P<title>.+?) (?:పని )?(?:ఇవ్వండి|assign చేయండి)",
 )
 COMPLETE = (
-    r"(?:please )?(?:mark )?task (\d{1,9}) (?:as )?(?:done|complete|completed)",
-    r"task (\d{1,9}) (?:हो गया|पूरा हुआ|పూర్తయింది|done అయింది)",
-    r"(?:काम|పని) (\d{1,9}) (?:पूरा हुआ|పూర్తయింది)",
+    r"(?:please )?(?:mark )?task (\d{1,19}) (?:as )?(?:done|complete|completed)",
+    r"(?:i )?(?:finished|completed) task (\d{1,19})",
+    r"(?:task|काम|పని) (\d{1,19}) (?:हो गया|पूरा हुआ|పూర్తయింది|done అయింది)",
 )
 DIGITS = str.maketrans("०१२३४५६७८९౦౧౨౩౪౫౬౭౮౯", "01234567890123456789")
+MAX_TASK_ID = 2**63 - 1
 
 @app.post("/api/interpret")
 def interpret(transcript: Transcript):
-    phrase = " ".join(transcript.text.split()).strip(" .!?।").translate(DIGITS)
+    phrase = " ".join(transcript.text.split()).strip(" .!?।")
     for pattern in ASSIGN:
         match = re.fullmatch(pattern, phrase, re.IGNORECASE)
         if match:
             fields = match.groupdict()
             if len(fields["title"]) <= 140 and len(fields["worker"]) <= 60:
                 return {"action": "assign", **fields}
+    completion_phrase = phrase.translate(DIGITS)
     for pattern in COMPLETE:
-        match = re.fullmatch(pattern, phrase, re.IGNORECASE)
+        match = re.fullmatch(pattern, completion_phrase, re.IGNORECASE)
         if match:
+            task_id = int(match[1])
+            if not 0 < task_id <= MAX_TASK_ID:
+                raise HTTPException(404, "That task number was not found.")
             with database() as db:
                 task = db.execute(
-                    f"SELECT {COLUMNS} FROM tasks WHERE id = ?", (int(match[1]),)
+                    f"SELECT {COLUMNS} FROM tasks WHERE id = ?", (task_id,)
                 ).fetchone()
             if task is None:
                 raise HTTPException(404, "That task number was not found.")
@@ -106,7 +111,7 @@ def assign(assignment: Assignment):
 
 @app.put("/api/tasks/{task_id}/complete")
 def complete(task_id: int):
-    if not 0 < task_id < 2**63:
+    if not 0 < task_id <= MAX_TASK_ID:
         raise HTTPException(404, "That task number was not found.")
     with database() as db:
         db.execute("UPDATE tasks SET completed = 1 WHERE id = ?", (task_id,))

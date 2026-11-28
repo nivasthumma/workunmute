@@ -12,8 +12,8 @@ Without Docker, use Node 20.19+ or 22.12+ and Python 3.10+. Run `npm ci`, `npm r
 
 1. Choose a voice language and click **Use microphone**, or type the same example in the request field.
 2. Try “Assign restock shelf to Meera”, “मीरा को शेल्फ भरने का काम दो”, or “మీరా కి షెల్ఫ్ నింపే పని ఇవ్వండి”.
-3. Edit the transcript if needed, review the proposed assignment, then confirm.
+3. Edit the transcript if needed, review the proposed assignment, then select **Confirm**. You can also select **Answer by voice** and say the reply shown in your selected language.
 4. Use the task number in “Task 1 done” or choose **Mark complete** from the board and confirm.
 5. Reload to see the completed task persist.
 
-The first phase uses phrase matching with examples in Indian English, Hindi, and Telugu. Browser speech recognition may use an online service and can vary with device, language, accent, and noise. Use typed requests if voice recognition fails. The app stores task records locally. This is a single-device demo with no accounts or access controls. Use sample tasks and fictional worker names. Shift handovers and wage records are outside this first workflow.
+The first phase uses phrase matching with examples in Indian English, Hindi, and Telugu, including selected phrases that mix English with Hindi or Telugu. If the proposed action is wrong, select **Cancel or edit** and correct the transcript before reviewing it again. Browser speech recognition may use an online service and can vary with device, language, accent, and noise. Use typed requests if voice recognition fails. The app stores task records locally. This is a single-device demo with no accounts or access controls. Use sample tasks and fictional worker names. Shift handovers and wage records are outside this first workflow.
