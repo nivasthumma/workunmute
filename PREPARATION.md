@@ -5,7 +5,7 @@ Goal: deliver a reproducible local prototype and a demo package for the task ass
 | Step | Deliverable and acceptance check | Status |
 | --- | --- | --- |
 | 1 | Public source, README, example environment, Docker Compose, and one functioning workflow | Done |
-| 2 | Repeatable release verification. Check build, API, browser assignment and completion, cancellation, recognition failure, and persistence | Local API and Chromium tests passed. Docker CI queued on the next push |
+| 2 | Repeatable release verification. Check build, API, browser assignment and completion, cancellation, recognition failure, and persistence | Local API and Chromium tests passed. Docker image built. Startup retry fix awaiting CI verification |
 | 3 | Record a walkthrough under three minutes covering the problem, workflow, proof of persistence, and limitations | 76 seconds, playback verified |
 | 4 | Prepare and validate a PDF deck under 30 pages and 10 MB | Six pages, 93 KB, reviewed |
 | 5 | Verify GitHub head and collect the source, deck, and demo in the handoff | Pending |
