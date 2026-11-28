@@ -82,19 +82,37 @@ function App() {
   const [listening, setListening] = useState(false);
   const activeRecognition = useRef<Recognition | null>(null);
   const transcriptField = useRef<HTMLTextAreaElement>(null);
+  const [filter, setFilter] = useState<"all" | "open" | "done">("all");
+  const [query, setQuery] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const reviewHeading = useRef<HTMLHeadingElement>(null);
   const prompt = prompts[language];
+  const completed = tasks.filter((task) => task.completed).length;
+  const open = tasks.length - completed;
+  const visibleTasks = tasks.filter((task) => {
+    const matchesStatus = filter === "all" || !!task.completed === (filter === "done");
+    return matchesStatus && `${task.title} ${task.worker} #${task.id}`.toLowerCase().includes(query.trim().toLowerCase());
+  });
+
+  useEffect(() => {
+    if (pending) reviewHeading.current?.focus();
+  }, [pending]);
 
   useEffect(() => {
     let active = true;
     api<Task[]>("tasks")
-      .then((records) => { if (active) setTasks(records); })
-      .catch(() => { if (active) setMessage("Could not load tasks. Refresh to reconnect."); });
-    return () => {
-      active = false;
-      const recognition = activeRecognition.current;
-      activeRecognition.current = null;
-      recognition?.abort();
-    };
+      .then((records) => { if (active) { setTasks(records); setLoadError(false); } })
+      .catch(() => { if (active) setLoadError(true); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [loadAttempt]);
+
+  useEffect(() => () => {
+    const recognition = activeRecognition.current;
+    activeRecognition.current = null;
+    recognition?.abort();
   }, []);
 
   function speak(text: string) {
@@ -210,6 +228,8 @@ function App() {
         .sort((first, second) => second.id - first.id));
       setPending(undefined);
       setTranscript("");
+      setFilter("all");
+      setQuery("");
       setMessage(prompt.saved);
       speak(prompt.saved);
     } catch {
@@ -221,8 +241,9 @@ function App() {
 
   return (
     <main>
-      <header>
-        <span className="brand">WorkUnmute</span>
+      <header className="topbar">
+        <a className="brand" href="#top"><span className="brand-mark" aria-hidden="true">∿</span>WorkUnmute</a>
+        <nav aria-label="Workspace"><a href="#voice">Voice desk</a><a href="#board">Task board</a></nav>
         <label>Voice language
           <select value={language} disabled={busy || listening || !!pending} onChange={(event) => setLanguage(event.target.value)}>
             <option value="en-IN">English (India)</option>
@@ -231,24 +252,44 @@ function App() {
           </select>
         </label>
       </header>
-      <h1>Team tasks</h1>
-      <div className="workspace">
-        <section>
-          <h2>Give an update</h2>
-          <form onSubmit={(event) => { event.preventDefault(); void interpret(); }}>
+      <div className="content" id="top">
+        <div className="intro">
+          <h1>Team tasks</h1>
+          <p>Assign work, share updates, and close tasks from one board.</p>
+        </div>
+        <dl className="metrics" aria-label="Task overview">
+          <div><dt>Total tasks</dt><dd>{loading || loadError ? "—" : tasks.length}</dd></div>
+          <div><dt>Open</dt><dd>{loading || loadError ? "—" : open}</dd></div>
+          <div><dt>Completed</dt><dd>{loading || loadError ? "—" : completed}</dd></div>
+        </dl>
+        <div className="workspace">
+        <section id="voice" aria-labelledby="voice-title" className="voice-panel">
+          <div className={`voice-header ${listening ? "is-listening" : ""}`}>
+            <div className="wave" aria-hidden="true">{[11, 22, 37, 24, 15, 31, 17].map((height, index) =>
+              <i key={index} style={{ height, animationDelay: `${index * 70}ms` }} />
+            )}</div>
+            <h2 id="voice-title">Give an update</h2>
+            <p>{listening ? "Listening…" : "Speak or type a task request."}</p>
+          </div>
+          <div className="voice-body">
+          <form aria-busy={busy} onSubmit={(event) => { event.preventDefault(); void interpret(); }}>
             <label htmlFor="transcript">Say or type your request</label>
             <textarea id="transcript" ref={transcriptField} maxLength={300} placeholder={prompt.example} value={transcript}
               disabled={busy || listening || !!pending} onChange={(event) => setTranscript(event.target.value)} />
+            <div className="examples">
+              <button type="button" disabled={busy || listening || !!pending} onClick={() => { setTranscript(prompt.example); transcriptField.current?.focus(); }}>Try an example</button>
+              <span>{transcript.length}/300</span>
+            </div>
             <div className="buttons">
               <button type="button" onClick={listening ? stopListening : listen} disabled={!SpeechRecognition || busy || !!pending}>
                 {listening && !pending ? "Stop microphone" : "Use microphone"}
               </button>
-              <button className="primary" disabled={!transcript.trim() || busy || listening || !!pending}>Review request</button>
+              <button className="primary" disabled={!transcript.trim() || busy || listening || !!pending || loading}>Review request</button>
             </div>
             {!SpeechRecognition && <small>Speech input is unavailable in this browser. Type to continue.</small>}
           </form>
           {pending && <div className="review">
-            <h3>Confirm update</h3>
+            <h3 ref={reviewHeading} tabIndex={-1}>Confirm update</h3>
             <p>{pending.draft.action === "assign"
               ? prompt.assignment(pending.draft.worker, pending.draft.title)
               : prompt.complete(pending.draft.task.title)}</p>
@@ -261,13 +302,35 @@ function App() {
             </div>
             {SpeechRecognition && <small>Say “{prompt.yes}” to save or “{prompt.no}” to cancel.</small>}
           </div>}
-          <p role="status">{message}</p>
+          <p role="status" className="feedback">{message}</p>
+          </div>
         </section>
-        <section>
-          <h2>Task board</h2>
-          {tasks.length === 0 && <p>Assigned tasks will appear here.</p>}
-          <ul>{tasks.map((task) => <li key={task.id}>
-            <div>
+        <section id="board" aria-labelledby="board-title" className="board-panel">
+          <div className="board-heading">
+            <h2 id="board-title">Task board</h2>
+            <p>Find assignments and mark finished work complete.</p>
+          </div>
+          <div className="board-controls">
+            <label className="search">Search tasks
+              <input type="search" placeholder="Task, worker, or #ID" value={query} onChange={(event) => setQuery(event.target.value)} />
+            </label>
+            <div className="filters" role="group" aria-label="Task status">
+              {([["all", "All"], ["open", "Open"], ["done", "Completed"]] as const).map(([value, label]) =>
+                <button key={value} type="button" aria-pressed={filter === value} onClick={() => setFilter(value)}>{label}</button>
+              )}
+            </div>
+          </div>
+          {loading ? <p className="empty">Loading tasks…</p> : loadError ? <div className="empty">
+            <p>Could not load tasks.</p>
+            <button onClick={() => { setLoading(true); setLoadAttempt((attempt) => attempt + 1); }}>Retry loading</button>
+          </div> : visibleTasks.length === 0 && <div className="empty">
+            <strong>{tasks.length ? "No matching tasks" : "No tasks yet"}</strong>
+            <p>{tasks.length ? "Try a different search or status." : "Assigned tasks will appear here."}</p>
+            {tasks.length > 0 && <button onClick={() => { setQuery(""); setFilter("all"); }}>Clear filters</button>}
+          </div>}
+          <ul className="task-list">{visibleTasks.map((task) => <li key={task.id}>
+            <span className="avatar" aria-hidden="true">{Array.from(task.worker.trim())[0]?.toUpperCase()}</span>
+            <div className="task-details">
               <strong>{task.title}</strong>
               <small>#{task.id} · {task.worker}</small>
             </div>
@@ -275,6 +338,7 @@ function App() {
               : <button disabled={busy || listening || !!pending} onClick={() => { setMessage(""); review({ action: "complete", task }); }}>Mark complete</button>}
           </li>)}</ul>
         </section>
+        </div>
       </div>
     </main>
   );

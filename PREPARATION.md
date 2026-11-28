@@ -17,3 +17,7 @@ Use this file at each integration checkpoint. Record actual results, distinguish
 The first container run hit a connection reset before Uvicorn was ready. The retry update handled that startup condition and the next run passed, including SQLite persistence after a container restart. Chromium verified the user flow using simulated speech, including microphone refusal and explicit confirmation. Physical microphone performance remains unmeasured.
 
 The independent handoff includes a six-page PDF and a 76-second captioned MP4.
+
+## Interface refresh
+
+The updated workspace pairs a voice desk with a searchable task board, status filters, and live task totals. Mobile and desktop Chromium checks passed for layout, search, filtering, example entry, and task confirmation with simulated speech.

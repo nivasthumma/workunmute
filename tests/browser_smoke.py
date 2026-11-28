@@ -51,6 +51,9 @@ def run_browser(url):
             page.evaluate("(value) => window.testSpeech.input = value", value)
             page.get_by_role("button", name=button_name).click()
 
+        page.get_by_role("button", name="Try an example").click()
+        expect(transcript).to_have_value("Assign restock shelf to Meera")
+
         speak({"error": "not-allowed"}, "Use microphone")
         expect(status).to_contain_text("Microphone access is unavailable")
         transcript.fill("Unclear noise")
@@ -81,9 +84,24 @@ def run_browser(url):
         speak("confirm", "Answer by voice")
         completed = page.get_by_text("Complete", exact=True)
         expect(completed).to_be_visible()
+        filters = page.get_by_role("group", name="Task status")
+        filters.get_by_role("button", name="Open").click()
+        expect(page.get_by_text("No matching tasks")).to_be_visible()
+        filters.get_by_role("button", name="Completed").click()
+        expect(completed).to_be_visible()
+        search = page.get_by_role("searchbox", name="Search tasks")
+        search.fill("nobody")
+        expect(completed).to_have_count(0)
+        page.get_by_role("button", name="Clear filters").click()
+        expect(completed).to_be_visible()
+        search.fill("Meera")
+        expect(completed).to_be_visible()
         page.reload()
         expect(completed).to_be_visible()
         assert page.locator("body").evaluate("(body) => body.scrollWidth === window.innerWidth")
+        page.set_viewport_size({"width": 1440, "height": 900})
+        voice, board = [page.locator(id_).bounding_box() for id_ in ("#voice", "#board")]
+        assert voice["x"] + voice["width"] < board["x"], "Desktop panels should be side by side"
         assert not errors, errors
 
 
