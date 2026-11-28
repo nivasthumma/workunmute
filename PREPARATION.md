@@ -5,9 +5,15 @@ Goal: deliver a reproducible local prototype and a demo package for the task ass
 | Step | Deliverable and acceptance check | Status |
 | --- | --- | --- |
 | 1 | Public source, README, example environment, Docker Compose, and one functioning workflow | Done |
-| 2 | Repeatable release verification. Check build, API, browser assignment and completion, cancellation, recognition failure, and persistence | Local API and Chromium tests passed. Docker image built. Startup retry fix awaiting CI verification |
+| 2 | Repeatable release verification. Check build, API, browser assignment and completion, cancellation, recognition failure, and persistence | API and Chromium passed. Docker build, workflow, and restart passed in [CI run 2](https://github.com/nivasthumma/workunmute/actions/runs/46114897716) |
 | 3 | Record a walkthrough under three minutes covering the problem, workflow, proof of persistence, and limitations | 76 seconds, playback verified |
 | 4 | Prepare and validate a PDF deck under 30 pages and 10 MB | Six pages, 93 KB, reviewed |
-| 5 | Verify GitHub head and collect the source, deck, and demo in the handoff | Pending |
+| 5 | Verify GitHub head and collect the source, deck, and demo in the handoff | Source and tests published. Deck and MP4 validated for handoff |
 
 Use this file at each integration checkpoint. Record actual results, distinguish simulated speech from live microphone checks, and identify any environment-dependent step that remains. The demo uses the local task board. Shift handovers, wage records, shared sync, and production authentication are outside this release.
+
+## Release evidence
+
+The first container run hit a connection reset before Uvicorn was ready. The retry update handled that startup condition and the next run passed, including SQLite persistence after a container restart. Chromium verified the user flow using simulated speech, including microphone refusal and explicit confirmation. Physical microphone performance remains unmeasured.
+
+The independent handoff includes a six-page PDF and a 76-second captioned MP4.
