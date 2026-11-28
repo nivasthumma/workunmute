@@ -1,0 +1,71 @@
+name: Verify prototype
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  compose-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate configuration
+        run: docker compose --env-file .env.example config --quiet
+      - name: Build and start
+        run: docker compose --env-file .env.example up --build --detach
+      - name: Check deployed workflow
+        run: |
+          python3 - <<'PY'
+          import json
+          import time
+          from urllib.error import URLError
+          from urllib.request import Request, urlopen
+          from uuid import uuid4
+
+          def request(path, method="GET", body=None):
+              url = "http://127.0.0.1:8000" + path
+              data = json.dumps(body).encode() if body is not None else None
+              headers = {"Content-Type": "application/json"} if data else {}
+              with urlopen(Request(url, data, headers, method=method), timeout=3) as response:
+                  return response.read()
+
+          for attempt in range(30):
+              try:
+                  assert b"WorkUnmute" in request("/")
+                  break
+              except URLError:
+                  if attempt == 29:
+                      raise
+                  time.sleep(1)
+
+          draft = json.loads(request("/api/interpret", "POST", {
+              "text": "Assign restock shelf to Meera"
+          }))
+          assert draft["action"] == "assign"
+          assert json.loads(request("/api/tasks")) == []
+          draft["request_id"] = str(uuid4())
+          task = json.loads(request("/api/tasks", "POST", draft))
+          assert json.loads(request("/api/tasks", "POST", draft)) == task
+          result = json.loads(request(f"/api/tasks/{task['id']}/complete", "PUT"))
+          assert result["completed"] == 1
+          PY
+      - name: Restart service and verify SQLite persistence
+        run: |
+          docker compose --env-file .env.example restart
+          curl --fail --silent --show-error --retry 10 --retry-connrefused --retry-delay 1 \
+            http://127.0.0.1:8000/api/tasks | python3 -c '
+          import json
+          import sys
+          tasks = json.load(sys.stdin)
+          assert len(tasks) == 1 and tasks[0]["completed"] == 1
+          '
+      - name: Show service logs on failure
+        if: failure()
+        run: docker compose --env-file .env.example logs
+      - name: Remove test containers
+        if: always()
+        run: docker compose --env-file .env.example down --volumes
