@@ -25,3 +25,9 @@ The updated workspace pairs a voice desk with a searchable task board, status fi
 ## Shared board groundwork
 
 Open boards refresh assignments and completions from the same server automatically. This prototype still requires team sign-in and per-user authorization before sharing a deployment with real teams.
+
+## Team pilot milestone
+
+Add sign-in to the shared board, retain existing local demo and voice modes, and verify authorization on both task reads and writes. Use fictional supervisors, workers, and task descriptions during tests. Shift handovers, wage records, offline write sync, and a hosted production pilot remain separate milestones.
+
+The local team pilot passed the two-profile assignment and completion flow in Chromium. API tests cover unauthenticated access, supervisor and worker permissions, and session revocation on sign-out. The public demo recording predates this update.

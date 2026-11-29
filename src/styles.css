@@ -24,6 +24,13 @@ a { color: inherit; text-decoration: none; }
 nav { display: flex; gap: 22px; font-size: .88rem; font-weight: 650; color: var(--muted); }
 nav a:hover { color: var(--green); text-decoration: underline; }
 .topbar label { display: flex; gap: 8px; align-items: center; font-size: .84rem; white-space: nowrap; }
+.workspace-account { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
+.sign-in { min-height: 100svh; display: grid; place-items: center; padding: 24px; }
+.sign-in-card { width: min(100%, 450px); padding: clamp(20px, 5vw, 36px); }
+.sign-in-card h1 { margin: 24px 0 20px; font-size: clamp(2rem, 7vw, 2.8rem); line-height: 1.12; letter-spacing: -.05em; }
+.sign-in-card form { display: grid; gap: 10px; }
+.sign-in-card .primary { justify-self: start; }
+.account-status { position: fixed; inset: auto 12px 12px auto; background: #fff; border: 1px solid var(--edge); border-radius: 9px; padding: 10px 14px; }
 .content { max-width: 1248px; margin: auto; padding: 38px 24px 56px; }
 h1, h2, h3, p, dl, dd { margin: 0; }
 h1 { font-size: clamp(2.55rem, 6vw, 4.25rem); line-height: 1.04; letter-spacing: -.075em; }

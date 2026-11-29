@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "./styles.css";
 
 type Task = { id: number; title: string; worker: string; completed: number };
+type TeamMember = { name: string; role: "supervisor" | "worker" };
+type TeamSession = { enabled: boolean; member: TeamMember | null };
 type Draft =
   | { action: "assign"; title: string; worker: string }
   | { action: "complete"; task: Task };
@@ -24,6 +26,7 @@ const SpeechRecognition = browser.SpeechRecognition ?? browser.webkitSpeechRecog
 
 type VoicePrompts = {
   example: string;
+  completionExample: (id: number) => string;
   assignment: (worker: string, title: string) => string;
   complete: (title: string) => string;
   saved: string;
@@ -34,6 +37,7 @@ type VoicePrompts = {
 const prompts: Record<string, VoicePrompts> = {
   "en-IN": {
     example: "Assign restock shelf to Meera",
+    completionExample: (id) => `Task ${id} done`,
     assignment: (worker, title) => `Assign “${title}” to ${worker}?`,
     complete: (title) => `Mark “${title}” complete?`,
     saved: "Task updated.",
@@ -42,6 +46,7 @@ const prompts: Record<string, VoicePrompts> = {
   },
   "hi-IN": {
     example: "मीरा को शेल्फ भरने का काम दो",
+    completionExample: (id) => `काम ${id} पूरा हुआ`,
     assignment: (worker, title) => `क्या ${worker} को “${title}” का काम दें?`,
     complete: (title) => `क्या “${title}” पूरा हुआ?`,
     saved: "काम अपडेट हो गया।",
@@ -50,6 +55,7 @@ const prompts: Record<string, VoicePrompts> = {
   },
   "te-IN": {
     example: "మీరా కి షెల్ఫ్ నింపే పని ఇవ్వండి",
+    completionExample: (id) => `పని ${id} పూర్తయింది`,
     assignment: (worker, title) => `${worker} కి “${title}” పని ఇవ్వాలా?`,
     complete: (title) => `“${title}” పని పూర్తయిందా?`,
     saved: "పని వివరాలు నవీకరించబడ్డాయి.",
@@ -57,6 +63,12 @@ const prompts: Record<string, VoicePrompts> = {
     no: "కాదు",
   },
 };
+
+class ApiError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
+}
 
 async function api<T>(path: string, method = "GET", body?: object, signal?: AbortSignal): Promise<T> {
   const response = await fetch(`/api/${path}`, {
@@ -66,15 +78,25 @@ async function api<T>(path: string, method = "GET", body?: object, signal?: Abor
     headers: body ? { "Content-Type": "application/json" } : undefined,
     body: body ? JSON.stringify(body) : undefined,
   });
+  if (response.status === 204) return undefined as T;
+  return readApi<T>(response);
+}
+
+async function readApi<T>(response: Response): Promise<T> {
   const result = await response.json().catch(() => null);
   if (!response.ok) {
-    throw new Error(typeof result?.detail === "string" ? result.detail : "Could not reach the task service. Try again.");
+    throw new ApiError(response.status, typeof result?.detail === "string" ? result.detail : "Could not reach the task service. Try again.");
   }
   if (result === null) throw new Error("The task service returned an unreadable response. Try again.");
   return result;
 }
 
-function App() {
+function Workspace({ member, onExpired, onLogout, signingOut }: {
+  member: TeamMember | null;
+  onExpired: () => void;
+  onLogout: () => void;
+  signingOut: boolean;
+}) {
   const [language, setLanguage] = useState("en-IN");
   const [transcript, setTranscript] = useState("");
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -112,6 +134,10 @@ function App() {
   const [loadAttempt, setLoadAttempt] = useState(0);
   const reviewHeading = useRef<HTMLHeadingElement>(null);
   const prompt = prompts[language];
+  const workerView = member?.role === "worker";
+  const example = workerView
+    ? prompt.completionExample(tasks.find((task) => !task.completed)?.id ?? 1)
+    : prompt.example;
   const completed = tasks.filter((task) => task.completed).length;
   const open = tasks.length - completed;
   const visibleTasks = tasks.filter((task) => {
@@ -135,8 +161,10 @@ function App() {
           setHasSnapshot(true);
           setLoadError(false);
         }
-      } catch {
-        if (!controller.signal.aborted) setLoadError(true);
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        if (error instanceof ApiError && error.status === 401) onExpired();
+        else setLoadError(true);
       } finally {
         if (!controller.signal.aborted) {
           setLoading(false);
@@ -149,13 +177,14 @@ function App() {
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [loadAttempt]);
+  }, [loadAttempt, onExpired]);
 
   useEffect(() => () => {
     const recognition = activeRecognition.current;
     activeRecognition.current = null;
     recognition?.abort();
     micCleanup.current?.();
+    window.speechSynthesis?.cancel();
   }, []);
 
   function speak(text: string) {
@@ -296,13 +325,13 @@ function App() {
             body: new Blob(chunks, { type }),
             signal: controller.signal,
           });
-          const result = await response.json();
-          if (!response.ok) throw new Error(result.detail || "Local transcription failed.");
+          const result = await readApi<{ text: string }>(response);
           setTranscript(result.text);
           setMessage("Check the transcript before reviewing.");
         } catch (error) {
           if (!controller.signal.aborted) {
-            setMessage(error instanceof Error ? error.message : "Local transcription failed.");
+            if (error instanceof ApiError && error.status === 401) onExpired();
+            else setMessage(error instanceof Error ? error.message : "Local transcription failed.");
           }
         } finally {
           finish();
@@ -402,7 +431,8 @@ function App() {
     try {
       review(await api<Draft>("interpret", "POST", { text: transcript }));
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Could not review the request.");
+      if (error instanceof ApiError && error.status === 401) onExpired();
+      else setMessage(error instanceof Error ? error.message : "Could not review the request.");
     } finally {
       setBusy(false);
     }
@@ -428,8 +458,12 @@ function App() {
       setQuery("");
       setMessage(prompt.saved);
       speak(prompt.saved);
-    } catch {
-      setMessage("Could not confirm the update. Retry to check or save it.");
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) onExpired();
+      else if (error instanceof ApiError && error.status === 403) {
+        setPending(undefined);
+        setMessage(error.message);
+      } else setMessage("Could not confirm the update. Retry to check or save it.");
     } finally {
       setBusy(false);
     }
@@ -440,6 +474,7 @@ function App() {
       <header className="topbar">
         <a className="brand" href="#top"><span className="brand-mark" aria-hidden="true">∿</span>WorkUnmute</a>
         <nav aria-label="Workspace"><a href="#voice">Voice desk</a><a href="#board">Task board</a></nav>
+        <div className="workspace-account">
         <label>Voice language
           <select value={language} disabled={busy || listening || recordingBusy || !!pending} onChange={(event) => setLanguage(event.target.value)}>
             <option value="en-IN">English (India)</option>
@@ -447,11 +482,16 @@ function App() {
             <option value="te-IN">తెలుగు</option>
           </select>
         </label>
+        {member && <button type="button" disabled={signingOut || busy} onClick={onLogout}>
+          {signingOut ? "Signing out…" : "Sign out"}
+        </button>}
+        </div>
       </header>
       <div className="content" id="top">
         <div className="intro">
-          <h1>Team tasks</h1>
-          <p>Assign work, share updates, and close tasks from one board.</p>
+          <h1>{workerView ? "My tasks" : "Team tasks"}</h1>
+          {member && <p>Signed in as {member.name} · {workerView ? "Worker" : "Supervisor"}</p>}
+          <p>{workerView ? "Find your assignments and report completed work." : "Assign work, share updates, and close tasks from one board."}</p>
         </div>
         <dl className="metrics" aria-label="Task overview">
           <div><dt>Total tasks</dt><dd>{!hasSnapshot ? "—" : tasks.length}</dd></div>
@@ -470,10 +510,10 @@ function App() {
           <div className="voice-body">
           <form aria-busy={busy} onSubmit={(event) => { event.preventDefault(); void interpret(); }}>
             <label htmlFor="transcript">Say or type your request</label>
-            <textarea id="transcript" ref={transcriptField} maxLength={300} placeholder={prompt.example} value={transcript}
+            <textarea id="transcript" ref={transcriptField} maxLength={300} placeholder={example} value={transcript}
               disabled={busy || listening || recordingBusy || !!pending} onChange={(event) => setTranscript(event.target.value)} />
             <div className="examples">
-              <button type="button" disabled={busy || listening || recordingBusy || !!pending} onClick={() => { setTranscript(prompt.example); transcriptField.current?.focus(); }}>Try an example</button>
+              <button type="button" disabled={busy || listening || recordingBusy || !!pending} onClick={() => { setTranscript(example); transcriptField.current?.focus(); }}>Try an example</button>
               <span>{transcript.length}/300</span>
             </div>
             <div className="buttons">
@@ -555,6 +595,79 @@ function App() {
       </div>
     </main>
   );
+}
+
+function App() {
+  const [session, setSession] = useState<TeamSession>();
+  const [lookup, setLookup] = useState(0);
+  const [code, setCode] = useState("");
+  const [working, setWorking] = useState(false);
+  const [message, setMessage] = useState("");
+  const onExpired = useCallback(() => {
+    setSession((current) => current?.enabled ? { enabled: true, member: null } : current);
+    setMessage("Your session ended. Sign in again to continue.");
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    api<TeamSession>("team", "GET", undefined, controller.signal).then((result) => {
+      if (!controller.signal.aborted) setSession(result);
+    }).catch(() => {
+      if (!controller.signal.aborted) setMessage("Could not check the team session.");
+    });
+    return () => controller.abort();
+  }, [lookup]);
+
+  async function signIn() {
+    if (!code.trim() || working) return;
+    setWorking(true);
+    setMessage("");
+    try {
+      setSession(await api<TeamSession>("team/login", "POST", { code: code.trim() }));
+      setCode("");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not sign in. Try again.");
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  async function signOut() {
+    setWorking(true);
+    setMessage("");
+    try {
+      await api<void>("team/logout", "POST");
+      setSession({ enabled: true, member: null });
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) onExpired();
+      else setMessage("Could not sign out. Try again.");
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  if (session && (!session.enabled || session.member)) {
+    return <>
+      <Workspace member={session.member} onExpired={onExpired} onLogout={signOut} signingOut={working} />
+      {message && <p className="account-status" role="alert">{message}</p>}
+    </>;
+  }
+
+  return <main className="sign-in">
+    <section className="sign-in-card" aria-labelledby="sign-in-title">
+      <span className="brand"><span className="brand-mark" aria-hidden="true">∿</span>WorkUnmute</span>
+      <h1 id="sign-in-title">{session ? "Sign in to your team" : "Connecting to WorkUnmute"}</h1>
+      {session ? <form aria-busy={working} onSubmit={(event) => { event.preventDefault(); void signIn(); }}>
+        <label htmlFor="member-code">Team access code</label>
+        <input id="member-code" type="password" autoComplete="current-password" value={code}
+          onChange={(event) => setCode(event.target.value)} disabled={working} required />
+        <button type="submit" className="primary" disabled={!code.trim() || working}>
+          {working ? "Signing in…" : "Sign in"}
+        </button>
+      </form> : message && <button onClick={() => { setMessage(""); setLookup((attempt) => attempt + 1); }}>Retry connection</button>}
+      <p className="feedback" role="status">{message || (session ? "" : "Checking your team session…")}</p>
+    </section>
+  </main>;
 }
 
 createRoot(document.getElementById("root")!).render(<App />);

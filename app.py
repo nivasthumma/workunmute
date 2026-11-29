@@ -9,10 +9,13 @@ from pathlib import Path
 from threading import Lock
 from uuid import UUID
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from starlette.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+
+from team_auth import Member, load_team_auth, member_key, require_member, require_supervisor
+from team_auth import router as team_router
 
 DB = Path(os.environ.get("WORKUNMUTE_DB", "data/workunmute.sqlite3"))
 
@@ -20,6 +23,7 @@ DB = Path(os.environ.get("WORKUNMUTE_DB", "data/workunmute.sqlite3"))
 def database():
     connection = sqlite3.connect(DB)
     connection.row_factory = sqlite3.Row
+    connection.create_function("member_key", 1, member_key, deterministic=True)
     try:
         with connection:
             yield connection
@@ -28,6 +32,7 @@ def database():
 
 @asynccontextmanager
 async def lifespan(_app):
+    _app.state.team = load_team_auth()
     DB.parent.mkdir(parents=True, exist_ok=True)
     with database() as db:
         db.execute("""
@@ -42,7 +47,24 @@ async def lifespan(_app):
     yield
 
 app = FastAPI(title="WorkUnmute", lifespan=lifespan)
+app.include_router(team_router)
+
+@app.middleware("http")
+async def private_team_responses(request: Request, call_next):
+    response = await call_next(request)
+    if request.url.path.startswith("/api/") and request.app.state.team.enabled:
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+
 COLUMNS = "id, title, worker, completed"
+
+
+def task_visibility(member):
+    if member is not None and member.role == "worker":
+        return "member_key(worker) = ?", (member_key(member.name),)
+    return "1", ()
+
 
 class Transcript(BaseModel):
     text: str = Field(max_length=300)
@@ -66,13 +88,14 @@ DIGITS = str.maketrans("०१२३४५६७८९౦౧౨౩౪౫౬౭�
 MAX_TASK_ID = 2**63 - 1
 
 @app.post("/api/interpret")
-def interpret(transcript: Transcript):
+def interpret(transcript: Transcript, member: Member | None = Depends(require_member)):
     phrase = " ".join(transcript.text.split()).strip(" .!?।")
     for pattern in ASSIGN:
         match = re.fullmatch(pattern, phrase, re.IGNORECASE)
         if match:
             fields = match.groupdict()
             if len(fields["title"]) <= 140 and len(fields["worker"]) <= 60:
+                require_supervisor(member)
                 return {"action": "assign", **fields}
     completion_phrase = phrase.translate(DIGITS)
     for pattern in COMPLETE:
@@ -81,9 +104,11 @@ def interpret(transcript: Transcript):
             task_id = int(match[1])
             if not 0 < task_id <= MAX_TASK_ID:
                 raise HTTPException(404, "That task number was not found.")
+            visibility, args = task_visibility(member)
             with database() as db:
                 task = db.execute(
-                    f"SELECT {COLUMNS} FROM tasks WHERE id = ?", (task_id,)
+                    f"SELECT {COLUMNS} FROM tasks WHERE id = ? AND {visibility}",
+                    (task_id, *args),
                 ).fetchone()
             if task is None:
                 raise HTTPException(404, "That task number was not found.")
@@ -91,12 +116,15 @@ def interpret(transcript: Transcript):
     raise HTTPException(422, "Try “Assign restock shelf to Meera” or “Task 1 done”.")
 
 @app.get("/api/tasks")
-def tasks():
+def tasks(member: Member | None = Depends(require_member)):
+    visibility, args = task_visibility(member)
     with database() as db:
-        return [dict(row) for row in db.execute(f"SELECT {COLUMNS} FROM tasks ORDER BY id DESC")]
+        records = db.execute(f"SELECT {COLUMNS} FROM tasks WHERE {visibility} ORDER BY id DESC", args)
+        return [dict(row) for row in records]
 
 @app.post("/api/tasks", status_code=201)
-def assign(assignment: Assignment):
+def assign(assignment: Assignment, member: Member | None = Depends(require_member)):
+    require_supervisor(member)
     title, worker = assignment.title.strip(), assignment.worker.strip()
     if not title or not worker:
         raise HTTPException(422, "Enter a task and a worker.")
@@ -115,12 +143,15 @@ def assign(assignment: Assignment):
         return dict(task)
 
 @app.put("/api/tasks/{task_id}/complete")
-def complete(task_id: int):
+def complete(task_id: int, member: Member | None = Depends(require_member)):
     if not 0 < task_id <= MAX_TASK_ID:
         raise HTTPException(404, "That task number was not found.")
+    visibility, args = task_visibility(member)
     with database() as db:
-        db.execute("UPDATE tasks SET completed = 1 WHERE id = ?", (task_id,))
-        task = db.execute(f"SELECT {COLUMNS} FROM tasks WHERE id = ?", (task_id,)).fetchone()
+        task = db.execute(
+            f"UPDATE tasks SET completed = 1 WHERE id = ? AND {visibility} RETURNING {COLUMNS}",
+            (task_id, *args),
+        ).fetchone()
         if task is None:
             raise HTTPException(404, "That task number was not found.")
         return dict(task)
@@ -148,7 +179,7 @@ def transcribe_recording(audio, language):
         segments, _ = model.transcribe(io.BytesIO(audio), language=language, beam_size=1, vad_filter=True)
         return " ".join(segment.text.strip() for segment in segments).strip()
 
-@app.post("/api/voice/transcribe")
+@app.post("/api/voice/transcribe", dependencies=[Depends(require_member)])
 async def local_transcription(request: Request, language: str):
     if not VOICE_MODEL:
         raise HTTPException(503, "Local transcription is disabled. See the WorkUnmute setup instructions.")

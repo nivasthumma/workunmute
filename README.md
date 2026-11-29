@@ -40,3 +40,24 @@ python -m uvicorn app:app
 Installation and the one-time multilingual model download need internet access. Transcription uses the downloaded model and needs no network connection. Keep the server bound to localhost so that recordings stay on your laptop. Model and language support do not guarantee accurate transcription for every accent or phrase.
 
 Refresh http://localhost:8000, click **Use microphone**, speak, then click **Stop microphone**. Edit the result if needed, then review and confirm with the buttons. The browser posts the audio to the local app, which processes it in memory and does not save the recording. Local mode uses the confirmation buttons. The browser speech mode remains available when local transcription is disabled.
+
+## Team pilot mode
+
+The board can require access codes for a single team. Supervisors can assign and complete tasks. Workers can view and complete tasks assigned to their configured name. Existing assignments are matched by name, regardless of case. Use fictional records for demos.
+
+To try two roles on Windows, stop the server and run this in PowerShell from the project folder:
+
+```powershell
+$supervisor = python -c "import secrets; print(secrets.token_urlsafe(32))"
+$worker = python -c "import secrets; print(secrets.token_urlsafe(32))"
+$env:WORKUNMUTE_TEAM_CODES = @{
+    $supervisor = @{ name = "Supervisor"; role = "supervisor" }
+    $worker = @{ name = "Meera"; role = "worker" }
+} | ConvertTo-Json -Compress
+npm.cmd run build
+python -m uvicorn app:app
+```
+
+At [localhost:8000](http://localhost:8000), enter the value of `$supervisor` in one browser profile and `$worker` in a separate profile. Assign a task to Meera from the supervisor board, then complete it from the worker board. Keep these codes private and clear them from the shell when finished. Set `WORKUNMUTE_TEAM_CODES` in the same shell each time you enable the pilot. Without the variable, the board runs as the existing single-device demo.
+
+This pilot uses server-configured access codes for one team. For a deployment beyond localhost, use HTTPS with `WORKUNMUTE_TEAM_SECURE_COOKIE=true` and provide a production identity and account recovery flow before using real workforce data.

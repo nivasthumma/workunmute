@@ -1,0 +1,186 @@
+import hashlib
+import hmac
+import json
+import os
+import re
+import secrets
+import time
+import unicodedata
+from dataclasses import dataclass
+from threading import Lock
+from typing import Literal
+
+from fastapi import APIRouter, HTTPException, Request, Response
+from pydantic import BaseModel, SecretStr
+
+COOKIE = "workunmute_team"
+SESSION_SECONDS = 8 * 60 * 60
+CODE_FORMAT = re.compile(r"[A-Za-z0-9_-]{24,128}")
+TOKEN_FORMAT = re.compile(r"[A-Za-z0-9_-]{43}")
+MAX_SESSIONS = 256
+router = APIRouter(prefix="/api/team")
+
+
+@dataclass(frozen=True)
+class Member:
+    name: str
+    role: Literal["supervisor", "worker"]
+
+
+class Login(BaseModel):
+    code: SecretStr
+
+
+def member_key(name: str) -> str:
+    return unicodedata.normalize("NFC", " ".join(name.split())).casefold()
+
+
+class TeamAuth:
+    def __init__(self, raw: str | None, secure: bool):
+        self.members: dict[str, Member] = {}
+        self.secure = secure
+        self.digest_key = secrets.token_bytes(32)
+        self.sessions: dict[str, tuple[Member, float]] = {}
+        self.lock = Lock()
+        if not raw:
+            return
+
+        names = set()
+        try:
+            records = json.loads(raw, object_pairs_hook=unique_object)
+            if not isinstance(records, dict) or not records:
+                raise ValueError
+            for code, record in records.items():
+                if not CODE_FORMAT.fullmatch(code) or len(set(code)) < 8:
+                    raise ValueError
+                if not isinstance(record, dict) or record.keys() != {"name", "role"}:
+                    raise ValueError
+                name, role = record["name"], record["role"]
+                if not isinstance(name, str) or not 1 <= len(name.strip()) <= 60:
+                    raise ValueError
+                if not name.isprintable() or role not in ("supervisor", "worker"):
+                    raise ValueError
+                key = member_key(name)
+                if key in names:
+                    raise ValueError
+                names.add(key)
+                self.members[self.code_digest(code)] = Member(name.strip(), role)
+            if not any(member.role == "supervisor" for member in self.members.values()):
+                raise ValueError
+        except (TypeError, ValueError):
+            raise RuntimeError(
+                "Invalid WORKUNMUTE_TEAM_CODES. Use distinct member names, URL-safe random "
+                "codes of 24 to 128 characters, and at least one supervisor."
+            ) from None
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self.members)
+
+    def code_digest(self, code: str) -> str:
+        return hmac.new(self.digest_key, b"code:" + code.encode(), hashlib.sha256).hexdigest()
+
+    def session_key(self, token: str) -> str:
+        return hashlib.sha256(token.encode()).hexdigest()
+
+    def sign_in(self, code: str, request: Request, response: Response) -> Member:
+        if not self.enabled:
+            raise HTTPException(404, "Team mode is disabled.")
+        if not CODE_FORMAT.fullmatch(code):
+            raise HTTPException(401, "That team code is invalid.")
+        digest = self.code_digest(code)
+        member = self.members.get(digest)
+        if member is None:
+            raise HTTPException(401, "That team code is invalid.")
+        token = secrets.token_urlsafe(32)
+        now = time.monotonic()
+        self.revoke(request)
+        with self.lock:
+            self.sessions = {key: session for key, session in self.sessions.items() if session[1] > now}
+            if len(self.sessions) >= MAX_SESSIONS:
+                raise HTTPException(503, "The team board has too many active sessions.")
+            self.sessions[self.session_key(token)] = (member, now + SESSION_SECONDS)
+        response.set_cookie(
+            COOKIE,
+            token,
+            max_age=SESSION_SECONDS,
+            httponly=True,
+            secure=self.secure,
+            samesite="strict",
+            path="/api",
+        )
+        return member
+
+    def current_member(self, request: Request) -> Member | None:
+        token = request.cookies.get(COOKIE, "")
+        if not TOKEN_FORMAT.fullmatch(token):
+            return None
+        key = self.session_key(token)
+        with self.lock:
+            session = self.sessions.get(key)
+            if session is None:
+                return None
+            member, expires = session
+            if expires <= time.monotonic():
+                del self.sessions[key]
+                return None
+            return member
+
+    def revoke(self, request: Request) -> None:
+        token = request.cookies.get(COOKIE, "")
+        if TOKEN_FORMAT.fullmatch(token):
+            with self.lock:
+                self.sessions.pop(self.session_key(token), None)
+
+
+def unique_object(pairs: list[tuple[str, object]]) -> dict:
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError
+    return result
+
+
+def load_team_auth() -> TeamAuth:
+    secure = os.environ.get("WORKUNMUTE_TEAM_SECURE_COOKIE", "false").lower()
+    if secure not in {"true", "false", "1", "0"}:
+        raise RuntimeError("WORKUNMUTE_TEAM_SECURE_COOKIE must be true, false, 1, or 0.")
+    return TeamAuth(os.environ.get("WORKUNMUTE_TEAM_CODES"), secure in {"true", "1"})
+
+
+def require_member(request: Request) -> Member | None:
+    team: TeamAuth = request.app.state.team
+    if not team.enabled:
+        return None
+    member = team.current_member(request)
+    if member is None:
+        raise HTTPException(401, "Sign in to access the team board.")
+    return member
+
+
+def require_supervisor(member: Member | None) -> None:
+    if member is not None and member.role != "supervisor":
+        raise HTTPException(403, "Only supervisors can assign tasks.")
+
+
+@router.get("")
+def team_status(request: Request, response: Response):
+    team: TeamAuth = request.app.state.team
+    response.headers["Cache-Control"] = "no-store"
+    return {"enabled": team.enabled, "member": team.current_member(request)}
+
+
+@router.post("/login")
+def login(request: Request, response: Response, credentials: Login):
+    team: TeamAuth = request.app.state.team
+    member = team.sign_in(credentials.code.get_secret_value(), request, response)
+    response.headers["Cache-Control"] = "no-store"
+    return {"enabled": True, "member": member}
+
+
+@router.post("/logout")
+def logout(request: Request, response: Response):
+    team: TeamAuth = request.app.state.team
+    team.revoke(request)
+    response.delete_cookie(COOKIE, path="/api", secure=team.secure, httponly=True, samesite="strict")
+    response.headers["Cache-Control"] = "no-store"
+    return {"enabled": team.enabled, "member": None}
