@@ -58,9 +58,11 @@ const prompts: Record<string, VoicePrompts> = {
   },
 };
 
-async function api<T>(path: string, method = "GET", body?: object): Promise<T> {
+async function api<T>(path: string, method = "GET", body?: object, signal?: AbortSignal): Promise<T> {
   const response = await fetch(`/api/${path}`, {
     method,
+    signal,
+    cache: "no-store",
     headers: body ? { "Content-Type": "application/json" } : undefined,
     body: body ? JSON.stringify(body) : undefined,
   });
@@ -105,6 +107,8 @@ function App() {
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
+  const [hasSnapshot, setHasSnapshot] = useState(false);
+  const taskRevision = useRef(0);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const reviewHeading = useRef<HTMLHeadingElement>(null);
   const prompt = prompts[language];
@@ -120,12 +124,31 @@ function App() {
   }, [pending]);
 
   useEffect(() => {
-    let active = true;
-    api<Task[]>("tasks")
-      .then((records) => { if (active) { setTasks(records); setLoadError(false); } })
-      .catch(() => { if (active) setLoadError(true); })
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
+    const controller = new AbortController();
+    let timer = 0;
+    async function refreshTasks() {
+      const revision = taskRevision.current;
+      try {
+        const records = await api<Task[]>("tasks", "GET", undefined, controller.signal);
+        if (!controller.signal.aborted && revision === taskRevision.current) {
+          setTasks(records);
+          setHasSnapshot(true);
+          setLoadError(false);
+        }
+      } catch {
+        if (!controller.signal.aborted) setLoadError(true);
+      } finally {
+        if (!controller.signal.aborted) {
+          setLoading(false);
+          timer = window.setTimeout(refreshTasks, 2500);
+        }
+      }
+    }
+    void refreshTasks();
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
   }, [loadAttempt]);
 
   useEffect(() => () => {
@@ -395,6 +418,8 @@ function App() {
       const task = draft.action === "assign"
         ? await api<Task>("tasks", "POST", { title: draft.title, worker: draft.worker, request_id: requestId })
         : await api<Task>(`tasks/${draft.task.id}/complete`, "PUT");
+      taskRevision.current += 1;
+      setHasSnapshot(true);
       setTasks((records) => [task, ...records.filter((record) => record.id !== task.id)]
         .sort((first, second) => second.id - first.id));
       setPending(undefined);
@@ -429,9 +454,9 @@ function App() {
           <p>Assign work, share updates, and close tasks from one board.</p>
         </div>
         <dl className="metrics" aria-label="Task overview">
-          <div><dt>Total tasks</dt><dd>{loading || loadError ? "—" : tasks.length}</dd></div>
-          <div><dt>Open</dt><dd>{loading || loadError ? "—" : open}</dd></div>
-          <div><dt>Completed</dt><dd>{loading || loadError ? "—" : completed}</dd></div>
+          <div><dt>Total tasks</dt><dd>{!hasSnapshot ? "—" : tasks.length}</dd></div>
+          <div><dt>Open</dt><dd>{!hasSnapshot ? "—" : open}</dd></div>
+          <div><dt>Completed</dt><dd>{!hasSnapshot ? "—" : completed}</dd></div>
         </dl>
         <div className="workspace">
         <section id="voice" aria-labelledby="voice-title" className="voice-panel">
@@ -506,10 +531,12 @@ function App() {
               )}
             </div>
           </div>
-          {loading ? <p className="empty">Loading tasks…</p> : loadError ? <div className="empty">
-            <p>Could not load tasks.</p>
-            <button onClick={() => { setLoading(true); setLoadAttempt((attempt) => attempt + 1); }}>Retry loading</button>
-          </div> : visibleTasks.length === 0 && <div className="empty">
+          {loadError && <div className="empty">
+            <p>{hasSnapshot ? "Updates interrupted. Showing the last available tasks." : "Could not load tasks."}</p>
+            <button onClick={() => setLoadAttempt((attempt) => attempt + 1)}>Retry loading</button>
+          </div>}
+          {loading && <p className="empty">Loading tasks…</p>}
+          {hasSnapshot && visibleTasks.length === 0 && <div className="empty">
             <strong>{tasks.length ? "No matching tasks" : "No tasks yet"}</strong>
             <p>{tasks.length ? "Try a different search or status." : "Assigned tasks will appear here."}</p>
             {tasks.length > 0 && <button onClick={() => { setQuery(""); setFilter("all"); }}>Clear filters</button>}

@@ -74,16 +74,21 @@ def run_browser(url):
         expect(confirmation).to_have_count(0)
         assert api.get("/api/tasks").json() == []
 
+        peer = browser.new_page()
+        peer.goto(url)
+        expect(peer.get_by_text("Assigned tasks will appear here.")).to_be_visible()
+
         transcript.fill("Assign restock cabinet to Meera")
         review.click()
         speak("confirm", "Answer by voice")
         expect(page.get_by_text("restock cabinet", exact=True)).to_be_visible()
+        expect(peer.get_by_text("restock cabinet", exact=True)).to_be_visible(timeout=8_000)
 
-        transcript.fill("Task 1 done")
-        review.click()
-        speak("confirm", "Answer by voice")
+        peer.get_by_role("button", name="Mark complete").click()
+        peer.get_by_role("button", name="Confirm", exact=True).click()
         completed = page.get_by_text("Complete", exact=True)
-        expect(completed).to_be_visible()
+        expect(completed).to_be_visible(timeout=8_000)
+        peer.close()
         filters = page.get_by_role("group", name="Task status")
         filters.get_by_role("button", name="Open").click()
         expect(page.get_by_text("No matching tasks")).to_be_visible()

@@ -21,3 +21,7 @@ The independent handoff includes a six-page PDF and a 76-second captioned MP4.
 ## Interface refresh
 
 The updated workspace pairs a voice desk with a searchable task board, status filters, and live task totals. Mobile and desktop Chromium checks passed for layout, search, filtering, example entry, and task confirmation with simulated speech.
+
+## Shared board groundwork
+
+Open boards refresh assignments and completions from the same server automatically. This prototype still requires team sign-in and per-user authorization before sharing a deployment with real teams.
