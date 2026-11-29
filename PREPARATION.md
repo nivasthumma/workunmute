@@ -61,9 +61,14 @@ The supervisor dictates a task, corrects the editable transcript and confirms th
 
 Earlier recording and deck measurements above refer to previous builds.
 
-### Current handoff verification
+### Initial portfolio handoff verification
 
 - Source revision: 1c74d1e. The local checkout was fast-forwarded to the published main branch before testing.
 - The production frontend build, 10 API tests and the Chromium smoke test passed. The smoke test includes microphone refusal, cancellation before writing, automatic updates across separate browser contexts and reload persistence.
 - A second Chromium run used two signed-in roles and a fresh SQLite database. It verified that the edit from cabinet to shelf was reviewed before any write, Meera received the assignment, and Kiran saw completion without reloading. A subsequent reload preserved the result.
-- [PDF deck](output/pdf/WorkUnmute-deck.pdf) has six pages and is 259,468 bytes. [Captioned MP4](output/video/WorkUnmute-demo.mp4) runs 63.96 seconds and uses screenshots from the tested workflow. Both use fictional records. The walkthrough simulates speech recognition.
+- The initial deck had six pages and the initial walkthrough ran 63.96 seconds. The refreshed exports below replace both files.
+
+### Refreshed portfolio handoff
+
+- The assets show source revision `5409759`, including the fixed header and responsive workspace. A signed-in Chromium run verified transcript correction, a due-today assignment, worker confirmation on mobile, automatic supervisor updates, and persistence after reload.
+- The local `output/pdf/WorkUnmute-deck.pdf` has seven pages and is 333,774 bytes. The local `output/video/WorkUnmute-demo.mp4` runs 70.96 seconds and is 905,979 bytes. The walkthrough uses screenshots from the tested app, captions, synthetic narration, simulated speech recognition, and fictional records.
