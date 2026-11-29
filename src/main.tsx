@@ -139,6 +139,8 @@ function Workspace({ member, onExpired, onLogout, signingOut }: {
   const testingMic = micTest !== "idle";
   const activeRecognition = useRef<Recognition | null>(null);
   const transcriptField = useRef<HTMLTextAreaElement>(null);
+  const [view, setView] = useState<"voice" | "board" | "handovers" | "wages">(member?.role === "worker" ? "board" : "voice");
+  const taskView = view === "voice" || view === "board";
   const [filter, setFilter] = useState<"all" | "open" | "due-today" | "done" | "overdue">("all");
   const [assignee, setAssignee] = useState("");
   const [query, setQuery] = useState("");
@@ -469,6 +471,7 @@ function Workspace({ member, onExpired, onLogout, signingOut }: {
     const question = draft.action === "assign"
       ? prompt.assignment(draft.worker, draft.title)
       : prompt.complete(draft.task.title);
+    setView("voice");
     setPending({ draft, requestId: crypto.randomUUID() });
     speak(question);
   }
@@ -544,10 +547,10 @@ function Workspace({ member, onExpired, onLogout, signingOut }: {
   }
 
   return (
-    <main>
+    <main className="app-shell">
       <a className="skip-link" href="#top">Skip to workspace</a>
       <header className="topbar">
-        <a className="brand" href="#top"><span className="brand-mark"><AudioLines aria-hidden="true" /></span>WorkUnmute</a>
+        <a className="brand" href="#top" onClick={() => setView(workerView ? "board" : "voice")}><span className="brand-mark"><AudioLines aria-hidden="true" /></span>WorkUnmute</a>
         <div className="workspace-account">
         <label>Voice language
           <select value={language} disabled={busy || listening || recordingBusy || !!pending} onChange={(event) => setLanguage(event.target.value)}>
@@ -561,24 +564,25 @@ function Workspace({ member, onExpired, onLogout, signingOut }: {
         </button>}
         </div>
         <nav className="workspace-nav" aria-label="Workspace">
-          <a href="#voice"><Mic aria-hidden="true" />Voice desk</a>
-          <a href="#board"><LayoutList aria-hidden="true" />Task board</a>
-          {member && <a href="#handovers"><NotebookPen aria-hidden="true" />Handovers</a>}
-          {workerView && <a href="#wages"><LockKeyhole aria-hidden="true" />Wage log</a>}
+          <button className="desktop-nav" type="button" aria-pressed={taskView} aria-controls="tasks-workspace" onClick={() => setView("voice")}><LayoutList aria-hidden="true" />Tasks</button>
+          <button className="mobile-nav" type="button" aria-pressed={view === "voice"} aria-controls="voice" onClick={() => setView("voice")}><Mic aria-hidden="true" />Voice desk</button>
+          <button className="mobile-nav" type="button" aria-pressed={view === "board"} aria-controls="board" onClick={() => setView("board")}><LayoutList aria-hidden="true" />Task board</button>
+          {member && <button type="button" aria-pressed={view === "handovers"} aria-controls="handovers" onClick={() => setView("handovers")}><NotebookPen aria-hidden="true" />Handovers</button>}
+          {workerView && <button type="button" aria-pressed={view === "wages"} aria-controls="wages" onClick={() => setView("wages")}><LockKeyhole aria-hidden="true" />Wage log</button>}
         </nav>
       </header>
-      <div className="content" id="top" tabIndex={-1}>
-        <div className="intro">
+      <div className="content" id="top" tabIndex={-1} data-view={view}>
+        <div className="intro" hidden={!taskView}>
           {member && <p className="session-label"><span aria-hidden="true" />{member.name} · {workerView ? "Worker" : "Supervisor"}</p>}
           <h1>{workerView ? "My tasks" : "Team tasks"}</h1>
           <p>{workerView ? "See what’s assigned to you and report finished work." : "Give instructions by voice and follow work through to completion."}</p>
         </div>
-        <dl className="metrics" aria-label="Task overview">
+        <dl className="metrics" aria-label="Task overview" hidden={!taskView}>
           <div><dt><span className="metric-icon"><ClipboardList aria-hidden="true" /></span>Total tasks</dt><dd>{!hasSnapshot ? "—" : tasks.length}</dd></div>
           <div><dt><span className="metric-icon metric-open"><Clock3 aria-hidden="true" /></span>Open</dt><dd>{!hasSnapshot ? "—" : open}</dd></div>
           <div><dt><span className="metric-icon metric-done"><CircleCheck aria-hidden="true" /></span>Completed</dt><dd>{!hasSnapshot ? "—" : completed}</dd></div>
         </dl>
-        <div className="workspace">
+        <div className="workspace" id="tasks-workspace" hidden={!taskView}>
         <section id="voice" tabIndex={-1} aria-labelledby="voice-title" className="voice-panel">
           <div className={`voice-header ${listening || recording === "active" ? "is-listening" : ""}`}>
             <div className="wave" aria-hidden="true">{[11, 22, 37, 24, 15, 31, 17].map((height, index) =>
@@ -594,12 +598,16 @@ function Workspace({ member, onExpired, onLogout, signingOut }: {
             <li aria-current={pending ? undefined : "step"}><span>{pending ? <Check aria-hidden="true" /> : "1"}</span>Capture</li>
             <li aria-current={pending ? "step" : undefined}><span>2</span>Review &amp; confirm</li>
           </ol>
-          <form aria-busy={busy} onSubmit={(event) => { event.preventDefault(); void interpret(); }}>
+          <div hidden={!!pending}>
+          <form hidden={testingMic} aria-busy={busy} onSubmit={(event) => { event.preventDefault(); void interpret(); }}>
             <label htmlFor="transcript">Say or type your request</label>
             <textarea id="transcript" ref={transcriptField} maxLength={300} placeholder={example} value={transcript}
               disabled={busy || listening || recordingBusy || !!pending} onChange={(event) => setTranscript(event.target.value)} />
             <div className="examples">
               <button type="button" disabled={busy || listening || recordingBusy || !!pending} onClick={() => { setTranscript(example); transcriptField.current?.focus(); }}>Try an example</button>
+              <button type="button" disabled={listening || recordingBusy || busy || !!pending} onClick={startMicTest}>
+                <Activity aria-hidden="true" />Test microphone
+              </button>
               <span>{transcript.length}/300</span>
             </div>
             <div className="buttons">
@@ -614,22 +622,23 @@ function Workspace({ member, onExpired, onLogout, signingOut }: {
             {localVoice && <small>Local recording stops after 30 seconds or when you click Stop microphone.</small>}
             {!localVoice && !SpeechRecognition && <small>Speech input is unavailable in this browser. Type to continue.</small>}
           </form>
-          <div className="examples">
-            <button type="button" disabled={listening || recordingBusy || busy || !!pending} onClick={testingMic ? stopMicTest : startMicTest}>
-              <Activity aria-hidden="true" />{testingMic ? "Stop microphone test" : "Test microphone"}
-            </button>
-          </div>
-          {micTest === "starting" && <p>Waiting for microphone access…</p>}
-          {micTest === "active" && <div className="review">
-            <label htmlFor="mic-level">Microphone input level</label>{" "}
-            <meter id="mic-level" min={0} max={100} value={micLevel} />
-            <p>Speak normally. A moving meter means the browser can hear you. Audio stays in this tab.</p>
+          {testingMic && <div className="review">
+            {micTest === "starting" ? <p>Waiting for microphone access…</p> : <>
+              <label htmlFor="mic-level">Microphone input level</label>{" "}
+              <meter id="mic-level" min={0} max={100} value={micLevel} />
+              <p>Speak normally to check the meter. Audio stays in this tab.</p>
+            </>}
+            <button type="button" onClick={stopMicTest}>Stop microphone test</button>
           </div>}
+          </div>
           {pending && <div className="review">
             <h3 ref={reviewHeading} tabIndex={-1}>Confirm update</h3>
             <p>{pending.draft.action === "assign"
               ? prompt.assignment(pending.draft.worker, pending.draft.title)
               : prompt.complete(pending.draft.task.title)}</p>
+            {pending.draft.action === "assign" && transcript && <label className="review-transcript">Transcript
+              <textarea rows={2} value={transcript} readOnly />
+            </label>}
             {pending.draft.action === "assign" && <p>
               <label>Due date (optional){" "}
                 <input type="date" value={pending.dueDate ?? ""} disabled={busy || listening}
@@ -704,7 +713,7 @@ function Workspace({ member, onExpired, onLogout, signingOut }: {
           </li>)}</ul>
         </section>
         </div>
-        {member && <TeamRecords member={member} onUnauthorized={onExpired} />}
+        {member && <TeamRecords member={member} view={view} onUnauthorized={onExpired} />}
       </div>
     </main>
   );

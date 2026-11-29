@@ -1,7 +1,8 @@
 .team-records {
   display: grid;
-  gap: 20px;
-  margin-top: 20px;
+  grid-template-rows: minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
 }
 
 .team-records-panel {

@@ -324,8 +324,8 @@ function Wages({ member, onUnauthorized }: { member: Member } & Access) {
   </section>;
 }
 
-export default function TeamRecords({ member, onUnauthorized }: { member: Member } & Access) {
-  return <div className="team-records">
+export default function TeamRecords({ member, view, onUnauthorized }: { member: Member; view: string } & Access) {
+  return <div className="team-records" hidden={view !== "handovers" && view !== "wages"}>
     <Handovers member={member} onUnauthorized={onUnauthorized} />
     {member.role === "worker" && <Wages member={member} onUnauthorized={onUnauthorized} />}
   </div>;

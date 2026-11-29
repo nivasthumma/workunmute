@@ -37,7 +37,7 @@ window.SpeechRecognition = class {
 def run_browser(url):
     with sync_playwright() as playwright, httpx.Client(base_url=url, trust_env=False) as api:
         browser = playwright.chromium.launch(executable_path=os.getenv("CHROMIUM_EXECUTABLE"))
-        page = browser.new_page(viewport={"width": 390, "height": 844})
+        page = browser.new_page(viewport={"width": 1440, "height": 900})
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.add_init_script(MOCK_SPEECH)
@@ -75,8 +75,11 @@ def run_browser(url):
         expect(confirmation).to_have_count(0)
         assert api.get("/api/tasks").json() == []
 
-        peer = browser.new_page()
+        peer = browser.new_page(viewport={"width": 360, "height": 568})
         peer.goto(url)
+        navigation = peer.get_by_role("navigation", name="Workspace")
+        expect(peer.get_by_role("button", name="Review request")).to_be_in_viewport(ratio=1)
+        navigation.get_by_role("button", name="Task board").click()
         expect(peer.get_by_text("Assigned tasks will appear here.")).to_be_visible()
 
         transcript.fill("Assign restock cabinet to Meera")
@@ -86,7 +89,11 @@ def run_browser(url):
         expect(peer.get_by_text("restock cabinet", exact=True)).to_be_visible(timeout=8_000)
 
         peer.get_by_role("button", name="Mark complete").click()
+        expect(navigation.get_by_role("button", name="Voice desk")).to_have_attribute("aria-pressed", "true")
+        expect(peer.get_by_role("button", name="Confirm", exact=True)).to_be_in_viewport(ratio=1)
+        assert peer.locator("#voice").evaluate("(panel) => panel.scrollHeight === panel.clientHeight")
         peer.get_by_role("button", name="Confirm", exact=True).click()
+        assert peer.evaluate("document.documentElement.scrollHeight === window.innerHeight")
         completed = page.get_by_text("Complete", exact=True)
         expect(completed).to_be_visible(timeout=8_000)
         peer.close()
@@ -123,9 +130,21 @@ def run_browser(url):
         expect(due_task).to_be_visible()
 
         assert page.locator("body").evaluate("(body) => body.scrollWidth === window.innerWidth")
-        page.set_viewport_size({"width": 1440, "height": 900})
         voice, board = [page.locator(id_).bounding_box() for id_ in ("#voice", "#board")]
         assert voice["x"] + voice["width"] < board["x"], "Desktop panels should be side by side"
+        assert voice["y"] + voice["height"] == board["y"] + board["height"]
+        assert 0 <= 900 - voice["y"] - voice["height"] <= 16
+        assert page.evaluate("document.documentElement.scrollHeight === window.innerHeight")
+        page.set_viewport_size({"width": 390, "height": 620})
+        header = page.locator(".topbar")
+        panel = page.locator("#voice")
+        voice = panel.bounding_box()
+        assert 0 <= 620 - voice["y"] - voice["height"] <= 12
+        top = header.bounding_box()["y"]
+        assert panel.evaluate("(panel) => panel.scrollHeight === panel.clientHeight")
+        expect(review).to_be_in_viewport(ratio=1)
+        assert header.bounding_box()["y"] == top
+        assert page.evaluate("document.documentElement.scrollHeight === window.innerHeight && window.scrollY === 0")
         assert not errors, errors
 
 
