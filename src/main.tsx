@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { Activity, ArrowRight, AudioLines, Check, CircleCheck, ClipboardList, Clock3, KeyRound, LayoutList, LockKeyhole, Mic, NotebookPen, Search, Square, Volume2 } from "lucide-react";
 import "./styles.css";
 import TeamRecords from "./TeamRecords";
 
@@ -138,7 +139,8 @@ function Workspace({ member, onExpired, onLogout, signingOut }: {
   const testingMic = micTest !== "idle";
   const activeRecognition = useRef<Recognition | null>(null);
   const transcriptField = useRef<HTMLTextAreaElement>(null);
-  const [filter, setFilter] = useState<"all" | "open" | "done" | "overdue">("all");
+  const [filter, setFilter] = useState<"all" | "open" | "due-today" | "done" | "overdue">("all");
+  const [assignee, setAssignee] = useState("");
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
@@ -162,9 +164,16 @@ function Workspace({ member, onExpired, onLogout, signingOut }: {
   const now = new Date();
   const today = [now.getFullYear(), String(now.getMonth() + 1).padStart(2, "0"), String(now.getDate()).padStart(2, "0")].join("-");
   const isOverdue = (task: Task) => !task.completed && !!task.due_date && task.due_date < today;
+  const isDueToday = (task: Task) => !task.completed && task.due_date === today;
+  const assignees = Array.from(new Set(tasks.map((task) => task.worker))).sort((a, b) => a.localeCompare(b));
   const visibleTasks = tasks.filter((task) => {
-    const matchesStatus = filter === "all" || (filter === "overdue" ? isOverdue(task) : !!task.completed === (filter === "done"));
-    return matchesStatus && `${task.title} ${task.worker} #${task.id}`.toLowerCase().includes(query.trim().toLowerCase());
+    const matchesStatus = filter === "all"
+      || (filter === "open" && !task.completed)
+      || (filter === "due-today" && isDueToday(task))
+      || (filter === "overdue" && isOverdue(task))
+      || (filter === "done" && !!task.completed);
+    return matchesStatus && (!assignee || task.worker === assignee)
+      && `${task.title} ${task.worker} #${task.id}`.toLowerCase().includes(query.trim().toLowerCase());
   });
 
   useEffect(() => {
@@ -518,6 +527,7 @@ function Workspace({ member, onExpired, onLogout, signingOut }: {
       setTranscript("");
       setFilter("all");
       setQuery("");
+      setAssignee("");
       setMessage(prompt.saved);
       speak(prompt.saved);
     } catch (error) {
@@ -535,9 +545,9 @@ function Workspace({ member, onExpired, onLogout, signingOut }: {
 
   return (
     <main>
+      <a className="skip-link" href="#top">Skip to workspace</a>
       <header className="topbar">
-        <a className="brand" href="#top"><span className="brand-mark" aria-hidden="true">∿</span>WorkUnmute</a>
-        <nav aria-label="Workspace"><a href="#voice">Voice desk</a><a href="#board">Task board</a></nav>
+        <a className="brand" href="#top"><span className="brand-mark"><AudioLines aria-hidden="true" /></span>WorkUnmute</a>
         <div className="workspace-account">
         <label>Voice language
           <select value={language} disabled={busy || listening || recordingBusy || !!pending} onChange={(event) => setLanguage(event.target.value)}>
@@ -550,28 +560,40 @@ function Workspace({ member, onExpired, onLogout, signingOut }: {
           {signingOut ? "Signing out…" : "Sign out"}
         </button>}
         </div>
+        <nav className="workspace-nav" aria-label="Workspace">
+          <a href="#voice"><Mic aria-hidden="true" />Voice desk</a>
+          <a href="#board"><LayoutList aria-hidden="true" />Task board</a>
+          {member && <a href="#handovers"><NotebookPen aria-hidden="true" />Handovers</a>}
+          {workerView && <a href="#wages"><LockKeyhole aria-hidden="true" />Wage log</a>}
+        </nav>
       </header>
-      <div className="content" id="top">
+      <div className="content" id="top" tabIndex={-1}>
         <div className="intro">
+          {member && <p className="session-label"><span aria-hidden="true" />{member.name} · {workerView ? "Worker" : "Supervisor"}</p>}
           <h1>{workerView ? "My tasks" : "Team tasks"}</h1>
-          {member && <p>Signed in as {member.name} · {workerView ? "Worker" : "Supervisor"}</p>}
-          <p>{workerView ? "Find your assignments and report completed work." : "Assign work, share updates, and close tasks from one board."}</p>
+          <p>{workerView ? "See what’s assigned to you and report finished work." : "Give instructions by voice and follow work through to completion."}</p>
         </div>
         <dl className="metrics" aria-label="Task overview">
-          <div><dt>Total tasks</dt><dd>{!hasSnapshot ? "—" : tasks.length}</dd></div>
-          <div><dt>Open</dt><dd>{!hasSnapshot ? "—" : open}</dd></div>
-          <div><dt>Completed</dt><dd>{!hasSnapshot ? "—" : completed}</dd></div>
+          <div><dt><span className="metric-icon"><ClipboardList aria-hidden="true" /></span>Total tasks</dt><dd>{!hasSnapshot ? "—" : tasks.length}</dd></div>
+          <div><dt><span className="metric-icon metric-open"><Clock3 aria-hidden="true" /></span>Open</dt><dd>{!hasSnapshot ? "—" : open}</dd></div>
+          <div><dt><span className="metric-icon metric-done"><CircleCheck aria-hidden="true" /></span>Completed</dt><dd>{!hasSnapshot ? "—" : completed}</dd></div>
         </dl>
         <div className="workspace">
-        <section id="voice" aria-labelledby="voice-title" className="voice-panel">
+        <section id="voice" tabIndex={-1} aria-labelledby="voice-title" className="voice-panel">
           <div className={`voice-header ${listening || recording === "active" ? "is-listening" : ""}`}>
             <div className="wave" aria-hidden="true">{[11, 22, 37, 24, 15, 31, 17].map((height, index) =>
               <i key={index} style={{ height, animationDelay: `${index * 70}ms` }} />
             )}</div>
-            <h2 id="voice-title">Give an update</h2>
-            <p>{recording === "active" ? "Recording…" : recording === "transcribing" ? "Transcribing locally…" : recording === "starting" ? "Starting microphone…" : listening ? "Listening…" : "Speak or type a task request."}</p>
+            <div>
+              <h2 id="voice-title">Voice desk</h2>
+              <p aria-live="polite">{recording === "active" ? "Recording…" : recording === "transcribing" ? "Transcribing locally…" : recording === "starting" ? "Starting microphone…" : listening ? "Listening…" : workerView ? "Report a completed task by voice or text." : "Assign or complete a task by voice or text."}</p>
+            </div>
           </div>
           <div className="voice-body">
+          <ol className="voice-steps" aria-label="Task update steps">
+            <li aria-current={pending ? undefined : "step"}><span>{pending ? <Check aria-hidden="true" /> : "1"}</span>Capture</li>
+            <li aria-current={pending ? "step" : undefined}><span>2</span>Review &amp; confirm</li>
+          </ol>
           <form aria-busy={busy} onSubmit={(event) => { event.preventDefault(); void interpret(); }}>
             <label htmlFor="transcript">Say or type your request</label>
             <textarea id="transcript" ref={transcriptField} maxLength={300} placeholder={example} value={transcript}
@@ -581,20 +603,20 @@ function Workspace({ member, onExpired, onLogout, signingOut }: {
               <span>{transcript.length}/300</span>
             </div>
             <div className="buttons">
-              <button type="button" onClick={localVoice
+              <button className="mic-button" type="button" onClick={localVoice
                   ? recording === "active" ? () => localSession.current?.stop() : recordLocally
                   : listening ? stopListening : listen}
                 disabled={(!localVoice && !SpeechRecognition) || busy || !!pending || testingMic || recording === "starting" || recording === "transcribing"}>
-                {(listening && !pending) || recording === "active" ? "Stop microphone" : "Use microphone"}
+                {(listening && !pending) || recording === "active" ? <><Square aria-hidden="true" />Stop microphone</> : <><Mic aria-hidden="true" />Use microphone</>}
               </button>
-              <button className="primary" disabled={!transcript.trim() || busy || listening || recordingBusy || !!pending || loading || testingMic}>Review request</button>
+              <button className="primary" disabled={!transcript.trim() || busy || listening || recordingBusy || !!pending || loading || testingMic}>Review request <ArrowRight aria-hidden="true" /></button>
             </div>
             {localVoice && <small>Local recording stops after 30 seconds or when you click Stop microphone.</small>}
             {!localVoice && !SpeechRecognition && <small>Speech input is unavailable in this browser. Type to continue.</small>}
           </form>
           <div className="examples">
             <button type="button" disabled={listening || recordingBusy || busy || !!pending} onClick={testingMic ? stopMicTest : startMicTest}>
-              {testingMic ? "Stop microphone test" : "Test microphone"}
+              <Activity aria-hidden="true" />{testingMic ? "Stop microphone test" : "Test microphone"}
             </button>
           </div>
           {micTest === "starting" && <p>Waiting for microphone access…</p>}
@@ -619,9 +641,9 @@ function Workspace({ member, onExpired, onLogout, signingOut }: {
             </p>}
             <div className="buttons">
               <button disabled={busy} onClick={cancelReview}>Cancel or edit</button>
-              <button className="primary" disabled={busy} onClick={confirm}>Confirm</button>
+              <button className="primary" disabled={busy} onClick={confirm}><Check aria-hidden="true" />Confirm</button>
               {!localVoice && SpeechRecognition && <button disabled={busy} onClick={listening ? stopListening : listen}>
-                {listening ? "Stop microphone" : "Answer by voice"}
+                <Volume2 aria-hidden="true" />{listening ? "Stop microphone" : "Answer by voice"}
               </button>}
             </div>
             {!localVoice && SpeechRecognition && <small>Say “{prompt.yes}” to save or “{prompt.no}” to cancel.</small>}
@@ -629,17 +651,23 @@ function Workspace({ member, onExpired, onLogout, signingOut }: {
           <p role="status" className="feedback">{message}</p>
           </div>
         </section>
-        <section id="board" aria-labelledby="board-title" className="board-panel">
+        <section id="board" tabIndex={-1} aria-labelledby="board-title" className="board-panel">
           <div className="board-heading">
-            <h2 id="board-title">Task board</h2>
-            <p>Find assignments and mark finished work complete.</p>
+            <h2 id="board-title"><LayoutList aria-hidden="true" />Task board</h2>
+            <p>{workerView ? "Your open and completed assignments." : "Track assignments and filter by worker or status."}</p>
           </div>
           <div className="board-controls">
-            <label className="search">Search tasks
+            <label className="search"><span><Search aria-hidden="true" />Search tasks</span>
               <input type="search" placeholder="Task, worker, or #ID" value={query} onChange={(event) => setQuery(event.target.value)} />
             </label>
+            {!workerView && assignees.length > 1 && <label className="search">Assignee
+              <select value={assignee} onChange={(event) => setAssignee(event.target.value)}>
+                <option value="">Everyone</option>
+                {assignees.map((name) => <option key={name} value={name}>{name}</option>)}
+              </select>
+            </label>}
             <div className="filters" role="group" aria-label="Task status">
-              {([["all", "All"], ["open", "Open"], ["overdue", "Overdue"], ["done", "Completed"]] as const).map(([value, label]) =>
+              {([["all", "All"], ["open", "Open"], ["due-today", "Due today"], ["overdue", "Overdue"], ["done", "Completed"]] as const).map(([value, label]) =>
                 <button key={value} type="button" aria-pressed={filter === value} onClick={() => setFilter(value)}>{label}</button>
               )}
             </div>
@@ -662,16 +690,16 @@ function Workspace({ member, onExpired, onLogout, signingOut }: {
           {hasSnapshot && visibleTasks.length === 0 && <div className="empty">
             <strong>{tasks.length ? "No matching tasks" : "No tasks yet"}</strong>
             <p>{tasks.length ? "Try a different search or status." : "Assigned tasks will appear here."}</p>
-            {tasks.length > 0 && <button onClick={() => { setQuery(""); setFilter("all"); }}>Clear filters</button>}
+            {tasks.length > 0 && <button onClick={() => { setQuery(""); setAssignee(""); setFilter("all"); }}>Clear filters</button>}
           </div>}
           <ul className="task-list">{visibleTasks.map((task) => <li key={task.id}>
             <span className="avatar" aria-hidden="true">{Array.from(task.worker.trim())[0]?.toUpperCase()}</span>
             <div className="task-details">
               <strong>{task.title}</strong>
               <small>#{task.id} · {task.worker}</small>
-              {task.due_date && <small>{isOverdue(task) ? "Overdue" : "Due"} <time dateTime={task.due_date}>{task.due_date}</time></small>}
+              {task.due_date && <small className={isOverdue(task) ? "deadline overdue" : isDueToday(task) ? "deadline due-today" : "deadline"}>{isDueToday(task) ? "Due today" : isOverdue(task) ? "Overdue" : "Due"} <time dateTime={task.due_date}>{task.due_date}</time></small>}
             </div>
-            {task.completed ? <span className="done">Complete</span>
+            {task.completed ? <span className="done"><Check aria-hidden="true" />Complete</span>
               : <button disabled={busy || listening || recordingBusy || !!pending || testingMic} onClick={() => { setMessage(""); review({ action: "complete", task }); }}>Mark complete</button>}
           </li>)}</ul>
         </section>
@@ -740,14 +768,15 @@ function App() {
 
   return <main className="sign-in">
     <section className="sign-in-card" aria-labelledby="sign-in-title">
-      <span className="brand"><span className="brand-mark" aria-hidden="true">∿</span>WorkUnmute</span>
+      <span className="brand"><span className="brand-mark"><AudioLines aria-hidden="true" /></span>WorkUnmute</span>
       <h1 id="sign-in-title">{session ? "Sign in to your team" : "Connecting to WorkUnmute"}</h1>
       {session ? <form aria-busy={working} onSubmit={(event) => { event.preventDefault(); void signIn(); }}>
+        <p className="sign-in-help">Use the access code provided by your team supervisor.</p>
         <label htmlFor="member-code">Team access code</label>
         <input id="member-code" type="password" autoComplete="current-password" value={code}
           onChange={(event) => setCode(event.target.value)} disabled={working} required />
         <button type="submit" className="primary" disabled={!code.trim() || working}>
-          {working ? "Signing in…" : "Sign in"}
+          <KeyRound aria-hidden="true" />{working ? "Signing in…" : "Sign in"}
         </button>
       </form> : message && <button onClick={() => { setMessage(""); setLookup((attempt) => attempt + 1); }}>Retry connection</button>}
       <p className="feedback" role="status">{message || (session ? "" : "Checking your team session…")}</p>

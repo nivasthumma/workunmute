@@ -37,3 +37,33 @@ The local team pilot passed the two-profile assignment and completion flow in Ch
 The pilot includes participant-only shift handovers with acknowledgment, worker-private wage records with corrections, and an open-tab queue for confirmed task writes. Chromium verified that assignments and completions queued during disconnection replayed after reconnect and survived reload once saved. API tests cover isolation, duplicate retries, and restart persistence. The backup command created an integrity-checked snapshot, recovered the expected sample record, and refused to overwrite an existing snapshot.
 
 The existing recording and PDF describe an earlier build. A hosted pilot and live tests on physical devices remain separate from these local release checks.
+
+## Independent portfolio handoff | 29 November 2026
+
+### Official Round 2 evidence
+
+- The [official FAQ](https://hackos.scaler.com/wispr/#faq) says entrants must be students or working professionals in India aged 18 or older. Solo entrants and teams of up to three are permitted. WorkUnmute is an independent portfolio project.
+- The [public schedule](https://hackos.scaler.com/wispr/#rounds) lists a shared problem opening on 27 November 2026, submission on 29 November, and shortlist results on 2 December. An [alternate official page response](https://hackos.scaler.com/wispr/?trk=public_profile__reactions-text#rounds) lists submission on 30 November. The controlling Round 2 date and exact IST cutoff are **unverified**. The registration cutoff printed in the FAQ area is a separate deadline.
+- The FAQ says deliverables and judging criteria are shared with each round. No Round 2 brief was supplied, and the [public dashboard response](https://hackos.scaler.com/wispr/dashboard.html) showed the landing page rather than the brief. The exact problem statement, rubric and weights, required deliverables, submission fields, repository and setup requirements, code threshold and counting method, permitted video duration and visibility, and PDF page and size limits are **unverified**.
+- The [official theme and FAQ](https://hackos.scaler.com/wispr/) frame the event as creating voice-first tools for India and using Wispr Flow during development with an editor or AI tool of the builder's choice. Any Round 2 minimum usage, evidence, or product integration requirement is **unverified**. WorkUnmute uses browser speech recognition or optional local faster-whisper. It has no Wispr Flow integration, and use of Flow during development was not verified.
+
+### Workflow fit and priorities
+
+The supervisor dictates a task, corrects the editable transcript and confirms the write. A worker completes the assigned task in a separate browser session. The supervisor board polls the same server and reflects completion without a manual reload. Indian English, Hindi and Telugu examples support the public voice-first theme. The scope and scoring fit against the shared Round 2 problem remain unverified. If the brief becomes available, map its mandatory user journey and rubric to the prototype first, then address any required proof of Wispr Flow usage and deliverable gaps before expanding features.
+
+| Provisional benchmark | Portfolio evidence |
+| --- | --- |
+| Public source and one runnable workflow | [Public GitHub repository](https://github.com/nivasthumma/workunmute). The browser smoke test covers assignment, confirmation, completion in a second session, automatic board refresh and reload persistence. |
+| Compose, example environment and setup | Dockerfile, docker-compose.yml, .env.example and README are present. [Verify prototype run 11](https://github.com/nivasthumma/workunmute/actions/runs/46275633515) passed for source revision 1c74d1e. Its workflow validates Compose config and checks assignment, completion and restart persistence. |
+| Approximately 300+ original lines | src/main.tsx alone has 758 physical lines at 1c74d1e. This is a size observation. The official method for counting original code is unverified. |
+| Demo up to three minutes | The local MP4 uses fictional data and simulated speech recognition. YouTube visibility rules are unverified. |
+| PDF up to 30 pages and 10 MB | The local PDF covers the problem, two-role workflow, technical design, evidence and limitations. Official caps are unverified. |
+
+Earlier recording and deck measurements above refer to previous builds.
+
+### Current handoff verification
+
+- Source revision: 1c74d1e. The local checkout was fast-forwarded to the published main branch before testing.
+- The production frontend build, 10 API tests and the Chromium smoke test passed. The smoke test includes microphone refusal, cancellation before writing, automatic updates across separate browser contexts and reload persistence.
+- A second Chromium run used two signed-in roles and a fresh SQLite database. It verified that the edit from cabinet to shelf was reviewed before any write, Meera received the assignment, and Kiran saw completion without reloading. A subsequent reload preserved the result.
+- [PDF deck](output/pdf/WorkUnmute-deck.pdf) has six pages and is 259,468 bytes. [Captioned MP4](output/video/WorkUnmute-demo.mp4) runs 63.96 seconds and uses screenshots from the tested workflow. Both use fictional records. The walkthrough simulates speech recognition.

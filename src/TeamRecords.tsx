@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { LockKeyhole, NotebookPen, RefreshCw } from "lucide-react";
 import "./team-records.css";
 
 type Member = { name: string; role: "worker" | "supervisor" };
@@ -154,15 +155,17 @@ function Handovers({ member, onUnauthorized }: { member: Member } & Access) {
     store.setStatus("Handover acknowledged.");
   }
 
-  return <section id="handovers" className="team-records-panel" aria-labelledby="handovers-title">
+  return <section id="handovers" tabIndex={-1} className="team-records-panel" aria-labelledby="handovers-title">
     <div className="team-record-heading">
-      <h2 id="handovers-title">Shift handovers</h2>
+      <h2 id="handovers-title"><NotebookPen aria-hidden="true" />Shift handovers</h2>
       <button type="button" disabled={waiting || people.loading} onClick={() => {
         store.reload();
         people.reload();
-      }}>Refresh handovers</button>
+      }}><RefreshCw aria-hidden="true" />Refresh handovers</button>
     </div>
-    {outstanding !== undefined && <p>{outstanding} incoming {outstanding === 1 ? "handover" : "handovers"} awaiting acknowledgment.</p>}
+    {outstanding !== undefined && <p className={outstanding > 0 ? "handover-attention" : undefined}>{outstanding > 0
+      ? `${outstanding} incoming ${outstanding === 1 ? "handover" : "handovers"} awaiting acknowledgment.`
+      : "No handovers awaiting acknowledgment."}</p>}
     <form className="team-record-form" onSubmit={(event) => void send(event)}>
       <label>Handover recipient
         <select value={recipient} onChange={(event) => setRecipient(event.target.value)}
@@ -180,7 +183,7 @@ function Handovers({ member, onUnauthorized }: { member: Member } & Access) {
       <div><button className="primary" disabled={waiting || !recipient || !message.trim()}>Send handover</button></div>
     </form>
     <p role="status" className="team-record-status">{store.loading ? "Loading handovers…" : store.status}</p>
-    {store.records?.length === 0 && <p>No handovers yet.</p>}
+    {store.records?.length === 0 && <p className="empty">No handovers yet.</p>}
     <ul className="team-record-list">{store.records?.map((record) => {
       const received = record.recipient === member.name;
       return <li key={record.id} className="team-record-item">
@@ -262,10 +265,10 @@ function Wages({ member, onUnauthorized }: { member: Member } & Access) {
     store.setStatus("Correction saved in your wage history.");
   }
 
-  return <section id="wages" className="team-records-panel" aria-labelledby="wages-title">
+  return <section id="wages" tabIndex={-1} className="team-records-panel" aria-labelledby="wages-title">
     <div className="team-record-heading">
-      <h2 id="wages-title">Private wage log</h2>
-      <button type="button" disabled={waiting} onClick={store.reload}>Refresh wage log</button>
+      <h2 id="wages-title"><LockKeyhole aria-hidden="true" />Private wage log</h2>
+      <button type="button" disabled={waiting} onClick={store.reload}><RefreshCw aria-hidden="true" />Refresh wage log</button>
     </div>
     <p>Record your wages and keep a history of changes. Only your worker account can view this log in WorkUnmute.</p>
     <form className="team-record-form" onSubmit={(event) => void create(event)}>
@@ -283,7 +286,7 @@ function Wages({ member, onUnauthorized }: { member: Member } & Access) {
       </fieldset>
     </form>
     <p role="status" className="team-record-status">{store.loading ? "Loading wages…" : store.status}</p>
-    {store.records?.length === 0 && <p>No wage entries yet.</p>}
+    {store.records?.length === 0 && <p className="empty">No wage entries yet.</p>}
     <ul className="team-record-list">{store.records?.map((record) => <li key={record.id} className="team-record-item">
       <div className="team-record-heading">
         <strong>{rupees.format(record.amount_paise / 100)}</strong>

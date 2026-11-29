@@ -76,4 +76,6 @@ To verify a restore, start another localhost instance on a different port with `
 
 ## Follow up on open work
 
+Use **Due today** to see unfinished tasks due on your local calendar date. On the supervisor board, use **Assignee** when multiple workers have tasks. You can combine it with the status filter and task search.
+
 Add an optional due date while confirming a new assignment. The Overdue filter shows unfinished tasks whose due date has passed in the viewer’s local calendar. The handover panel counts incoming notes awaiting your acknowledgment. Use Refresh handovers to check for incoming updates.

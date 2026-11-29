@@ -1,6 +1,7 @@
 import os
 import socket
 import tempfile
+from datetime import date
 from pathlib import Path
 from threading import Thread
 from time import monotonic, sleep
@@ -103,6 +104,24 @@ def run_browser(url):
         expect(completed).to_be_visible()
         page.reload()
         expect(completed).to_be_visible()
+
+        transcript.fill("Assign check inventory to Ravi")
+        review.click()
+        page.get_by_label("Due date (optional)").fill(date.today().isoformat())
+        page.get_by_role("button", name="Confirm", exact=True).click()
+        due_task = page.get_by_role("listitem").filter(has_text="check inventory")
+        expect(due_task).to_contain_text("Due today")
+        filters.get_by_role("button", name="Due today").click()
+        expect(due_task).to_be_visible()
+        expect(completed).to_have_count(0)
+        assignee = page.get_by_label("Assignee")
+        assignee.select_option("Meera")
+        expect(page.get_by_text("No matching tasks")).to_be_visible()
+        page.get_by_role("button", name="Clear filters").click()
+        expect(assignee).to_have_value("")
+        expect(completed).to_be_visible()
+        expect(due_task).to_be_visible()
+
         assert page.locator("body").evaluate("(body) => body.scrollWidth === window.innerWidth")
         page.set_viewport_size({"width": 1440, "height": 900})
         voice, board = [page.locator(id_).bounding_box() for id_ in ("#voice", "#board")]

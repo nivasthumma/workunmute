@@ -19,6 +19,10 @@
   display: grid;
   gap: 10px;
   margin-top: 16px;
+  padding: 14px;
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  background: #f8f6fd;
 }
 
 .team-record-form label {
@@ -44,11 +48,14 @@
   list-style: none;
   margin: 12px 0 0;
   padding: 0;
+  display: grid;
+  gap: 8px;
 }
 
 .team-record-item {
-  padding: 13px 0;
-  border-top: 1px solid var(--edge);
+  padding: 13px;
+  border: 1px solid var(--edge);
+  border-radius: 12px;
 }
 
 .team-record-heading {
@@ -65,7 +72,7 @@
 
 .team-record-item summary {
   width: fit-content;
-  color: var(--green);
+  color: var(--accent);
   cursor: pointer;
 }
 
@@ -76,6 +83,18 @@
 .team-record-actions {
   margin: 10px 0 0;
 }
+
+.team-records-panel > .handover-attention {
+  width: fit-content;
+  padding: 4px 9px;
+  border-radius: 8px;
+  background: #fff1db;
+  color: #854100;
+  font-size: .86rem;
+  font-weight: 700;
+}
+
+.team-records-panel > .empty { margin-top: 12px; }
 
 @media (max-width: 485px) {
   .team-records-panel { padding: 14px; }
