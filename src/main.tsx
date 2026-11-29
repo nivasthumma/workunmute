@@ -161,10 +161,15 @@ function App() {
     recognition.onerror = ({ error }) => {
       if (activeRecognition.current !== recognition) return;
       handled = true;
-      const detail = error === "not-allowed" || error === "service-not-allowed"
-        ? "Microphone access is unavailable. You can use the controls below."
-        : "Voice recognition could not finish. Retry or use the controls below.";
-      setMessage(detail);
+      const guidance: Record<string, string> = {
+        "not-allowed": "Microphone access is unavailable. Check this site's microphone permission and try again.",
+        "service-not-allowed": "The browser blocked its speech recognition service. Check your browser settings or type your request.",
+        "audio-capture": "The browser could not capture audio. Check the selected microphone in Windows Sound settings.",
+        "network": "The browser could not reach its speech recognition service. Check your connection or type your request.",
+        "no-speech": "No speech was detected. Check the selected input and try speaking closer to the microphone.",
+        "language-not-supported": "The speech recognition service does not support the selected language.",
+      };
+      setMessage(`${guidance[error] ?? "Voice recognition could not finish. You can type your request."} (${error || "unknown"})`);
       stopListening();
     };
     recognition.onend = () => {
