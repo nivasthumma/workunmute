@@ -4,3 +4,5 @@ dist/
 data/
 .venv/
 __pycache__/
+
+workunmute-backup*.sqlite3

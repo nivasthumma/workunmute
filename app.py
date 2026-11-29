@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 
 from team_auth import Member, load_team_auth, member_key, require_member, require_supervisor
 from team_auth import router as team_router
+from team_records import create_team_records_router, initialize_records
 
 DB = Path(os.environ.get("WORKUNMUTE_DB", "data/workunmute.sqlite3"))
 
@@ -23,6 +24,7 @@ DB = Path(os.environ.get("WORKUNMUTE_DB", "data/workunmute.sqlite3"))
 def database():
     connection = sqlite3.connect(DB)
     connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA foreign_keys = ON")
     connection.create_function("member_key", 1, member_key, deterministic=True)
     try:
         with connection:
@@ -44,10 +46,12 @@ async def lifespan(_app):
                 completed INTEGER NOT NULL DEFAULT 0
             )
         """)
+        initialize_records(db)
     yield
 
 app = FastAPI(title="WorkUnmute", lifespan=lifespan)
 app.include_router(team_router)
+app.include_router(create_team_records_router(database))
 
 @app.middleware("http")
 async def private_team_responses(request: Request, call_next):

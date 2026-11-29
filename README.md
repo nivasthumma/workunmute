@@ -61,3 +61,15 @@ python -m uvicorn app:app
 At [localhost:8000](http://localhost:8000), enter the value of `$supervisor` in one browser profile and `$worker` in a separate profile. Assign a task to Meera from the supervisor board, then complete it from the worker board. Keep these codes private and clear them from the shell when finished. Set `WORKUNMUTE_TEAM_CODES` in the same shell each time you enable the pilot. Without the variable, the board runs as the existing single-device demo.
 
 This pilot uses server-configured access codes for one team. For a deployment beyond localhost, use HTTPS with `WORKUNMUTE_TEAM_SECURE_COOKIE=true` and provide a production identity and account recovery flow before using real workforce data.
+
+## Handovers, wage records, and offline task updates
+
+In team mode, send a handover to another member. Only the sender and recipient can see it, and the recipient can acknowledge it. Workers can record their own wage amounts and correct an entry with a reason and a history of changes. These are personal records, separate from payroll. Use fictional entries in the pilot.
+
+If a task confirmation cannot reach the server, WorkUnmute queues it in the current tab and retries when the server returns. You can also open a completion review from a task already visible in the board while disconnected. Keep the tab open and stay signed in until it syncs. Reloading or ending the session clears the queue. Text interpretation, handovers, and wage changes need the server.
+
+## Back up and verify a restore
+
+Run `python scripts/backup.py data/workunmute.sqlite3 workunmute-backup.sqlite3` from the project directory, substituting the configured database path when needed. The command takes a consistent SQLite snapshot and refuses to overwrite an existing file. Keep backups containing worker records private.
+
+To verify a restore, start another localhost instance on a different port with `WORKUNMUTE_DB` set to a separate copy of the snapshot. Retain the team configuration when checking a team snapshot. Check that the expected records appear before using the copy as the active database.

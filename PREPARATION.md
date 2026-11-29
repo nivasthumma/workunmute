@@ -31,3 +31,9 @@ Open boards refresh assignments and completions from the same server automatical
 Add sign-in to the shared board, retain existing local demo and voice modes, and verify authorization on both task reads and writes. Use fictional supervisors, workers, and task descriptions during tests. Shift handovers, wage records, offline write sync, and a hosted production pilot remain separate milestones.
 
 The local team pilot passed the two-profile assignment and completion flow in Chromium. API tests cover unauthenticated access, supervisor and worker permissions, and session revocation on sign-out. The public demo recording predates this update.
+
+## Team workflow completion
+
+The pilot includes participant-only shift handovers with acknowledgment, worker-private wage records with corrections, and an open-tab queue for confirmed task writes. Chromium verified that assignments and completions queued during disconnection replayed after reconnect and survived reload once saved. API tests cover isolation, duplicate retries, and restart persistence. The backup command created an integrity-checked snapshot, recovered the expected sample record, and refused to overwrite an existing snapshot.
+
+The existing recording and PDF describe an earlier build. A hosted pilot and live tests on physical devices remain separate from these local release checks.

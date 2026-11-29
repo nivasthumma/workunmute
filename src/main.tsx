@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "./styles.css";
+import TeamRecords from "./TeamRecords";
 
 type Task = { id: number; title: string; worker: string; completed: number };
 type TeamMember = { name: string; role: "supervisor" | "worker" };
@@ -70,12 +71,15 @@ class ApiError extends Error {
   }
 }
 
-async function api<T>(path: string, method = "GET", body?: object, signal?: AbortSignal): Promise<T> {
+async function api<T>(path: string, method = "GET", body?: object, signal?: AbortSignal, expectedMember?: string): Promise<T> {
   const response = await fetch(`/api/${path}`, {
     method,
     signal,
     cache: "no-store",
-    headers: body ? { "Content-Type": "application/json" } : undefined,
+    headers: {
+      ...(body ? { "Content-Type": "application/json" } : {}),
+      ...(expectedMember === undefined ? {} : { "X-WorkUnmute-Member": encodeURIComponent(expectedMember) }),
+    },
     body: body ? JSON.stringify(body) : undefined,
   });
   if (response.status === 204) return undefined as T;
@@ -91,6 +95,15 @@ async function readApi<T>(response: Response): Promise<T> {
   return result;
 }
 
+type TaskUpdate = { draft: Draft; requestId: string };
+
+function saveTask(update: TaskUpdate, expectedMember: string, signal?: AbortSignal) {
+  const { draft, requestId } = update;
+  return draft.action === "assign"
+    ? api<Task>("tasks", "POST", { title: draft.title, worker: draft.worker, request_id: requestId }, signal, expectedMember)
+    : api<Task>(`tasks/${draft.task.id}/complete`, "PUT", undefined, signal, expectedMember);
+}
+
 function Workspace({ member, onExpired, onLogout, signingOut }: {
   member: TeamMember | null;
   onExpired: () => void;
@@ -100,7 +113,7 @@ function Workspace({ member, onExpired, onLogout, signingOut }: {
   const [language, setLanguage] = useState("en-IN");
   const [transcript, setTranscript] = useState("");
   const [tasks, setTasks] = useState<Task[]>([]);
-  const [pending, setPending] = useState<{ draft: Draft; requestId: string }>();
+  const [pending, setPending] = useState<TaskUpdate>();
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [listening, setListening] = useState(false);
@@ -131,10 +144,16 @@ function Workspace({ member, onExpired, onLogout, signingOut }: {
   const [loadError, setLoadError] = useState(false);
   const [hasSnapshot, setHasSnapshot] = useState(false);
   const taskRevision = useRef(0);
+  const queuedUpdates = useRef<TaskUpdate[]>([]);
+  const [queueSize, setQueueSize] = useState(0);
+  const [queueError, setQueueError] = useState("");
+  const rejectedUpdate = useRef<string | null>(null);
+  const [syncing, setSyncing] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const reviewHeading = useRef<HTMLHeadingElement>(null);
   const prompt = prompts[language];
   const workerView = member?.role === "worker";
+  const expectedMember = member?.name ?? "";
   const example = workerView
     ? prompt.completionExample(tasks.find((task) => !task.completed)?.id ?? 1)
     : prompt.example;
@@ -155,7 +174,32 @@ function Workspace({ member, onExpired, onLogout, signingOut }: {
     async function refreshTasks() {
       const revision = taskRevision.current;
       try {
-        const records = await api<Task[]>("tasks", "GET", undefined, controller.signal);
+        const records = await api<Task[]>("tasks", "GET", undefined, controller.signal, expectedMember);
+        const update = queuedUpdates.current[0];
+        if (update && rejectedUpdate.current !== update.requestId && !controller.signal.aborted) {
+          setSyncing(true);
+          try {
+            const saved = await saveTask(update, expectedMember, controller.signal);
+            if (controller.signal.aborted) return;
+            queuedUpdates.current.shift();
+            setQueueSize(queuedUpdates.current.length);
+            if (queuedUpdates.current.length === 0) {
+              setMessage((current) => current.startsWith("Update queued") ? "Queued task updates synced." : current);
+            }
+            const previous = records.findIndex((task) => task.id === saved.id);
+            if (previous === -1) records.unshift(saved);
+            else records[previous] = saved;
+          } catch (error) {
+            if (controller.signal.aborted) return;
+            if (error instanceof ApiError && error.status === 401) throw error;
+            if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
+              rejectedUpdate.current = update.requestId;
+              setQueueError(error.message);
+            }
+          } finally {
+            if (!controller.signal.aborted) setSyncing(false);
+          }
+        }
         if (!controller.signal.aborted && revision === taskRevision.current) {
           setTasks(records);
           setHasSnapshot(true);
@@ -177,7 +221,7 @@ function Workspace({ member, onExpired, onLogout, signingOut }: {
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [loadAttempt, onExpired]);
+  }, [expectedMember, loadAttempt, onExpired]);
 
   useEffect(() => () => {
     const recognition = activeRecognition.current;
@@ -323,6 +367,7 @@ function Workspace({ member, onExpired, onLogout, signingOut }: {
           const response = await fetch(`/api/voice/transcribe?language=${encodeURIComponent(language)}`, {
             method: "POST",
             body: new Blob(chunks, { type }),
+            headers: { "X-WorkUnmute-Member": encodeURIComponent(expectedMember) },
             signal: controller.signal,
           });
           const result = await readApi<{ text: string }>(response);
@@ -429,7 +474,7 @@ function Workspace({ member, onExpired, onLogout, signingOut }: {
     setBusy(true);
     setMessage("");
     try {
-      review(await api<Draft>("interpret", "POST", { text: transcript }));
+      review(await api<Draft>("interpret", "POST", { text: transcript }, undefined, expectedMember));
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) onExpired();
       else setMessage(error instanceof Error ? error.message : "Could not review the request.");
@@ -438,16 +483,30 @@ function Workspace({ member, onExpired, onLogout, signingOut }: {
     }
   }
 
+  function enqueueUpdate(update: TaskUpdate) {
+    if (queuedUpdates.current.length >= 25) {
+      setMessage("The offline queue is full. Reconnect before adding more updates.");
+      return;
+    }
+    queuedUpdates.current.push(update);
+    setQueueSize(queuedUpdates.current.length);
+    setPending(undefined);
+    setTranscript("");
+    setMessage("Update queued in this tab. It will retry when the server is reachable.");
+  }
+
   async function confirm() {
     if (!pending || busy) return;
-    const { draft, requestId } = pending;
+    const update = pending;
     stopListening();
     setBusy(true);
     setMessage("");
     try {
-      const task = draft.action === "assign"
-        ? await api<Task>("tasks", "POST", { title: draft.title, worker: draft.worker, request_id: requestId })
-        : await api<Task>(`tasks/${draft.task.id}/complete`, "PUT");
+      if (queuedUpdates.current.length > 0) {
+        enqueueUpdate(update);
+        return;
+      }
+      const task = await saveTask(update, expectedMember);
       taskRevision.current += 1;
       setHasSnapshot(true);
       setTasks((records) => [task, ...records.filter((record) => record.id !== task.id)]
@@ -463,6 +522,8 @@ function Workspace({ member, onExpired, onLogout, signingOut }: {
       else if (error instanceof ApiError && error.status === 403) {
         setPending(undefined);
         setMessage(error.message);
+      } else if (error instanceof TypeError) {
+        enqueueUpdate(update);
       } else setMessage("Could not confirm the update. Retry to check or save it.");
     } finally {
       setBusy(false);
@@ -482,7 +543,7 @@ function Workspace({ member, onExpired, onLogout, signingOut }: {
             <option value="te-IN">తెలుగు</option>
           </select>
         </label>
-        {member && <button type="button" disabled={signingOut || busy} onClick={onLogout}>
+        {member && <button type="button" disabled={signingOut || busy || queueSize > 0} onClick={onLogout}>
           {signingOut ? "Signing out…" : "Sign out"}
         </button>}
         </div>
@@ -573,7 +634,17 @@ function Workspace({ member, onExpired, onLogout, signingOut }: {
           </div>
           {loadError && <div className="empty">
             <p>{hasSnapshot ? "Updates interrupted. Showing the last available tasks." : "Could not load tasks."}</p>
-            <button onClick={() => setLoadAttempt((attempt) => attempt + 1)}>Retry loading</button>
+            <button disabled={syncing} onClick={() => setLoadAttempt((attempt) => attempt + 1)}>Retry loading</button>
+          </div>}
+          {queueSize > 0 && <div className="review" aria-label="Offline task updates">
+            <p>{queueSize} task {queueSize === 1 ? "update" : "updates"} waiting to sync. Keep this tab open.</p>
+            {queueError && <p>{queueError}</p>}
+            <button type="button" disabled={syncing} onClick={() => {
+              queuedUpdates.current.shift();
+              rejectedUpdate.current = null;
+              setQueueError("");
+              setQueueSize(queuedUpdates.current.length);
+            }}>Discard first queued update</button>
           </div>}
           {loading && <p className="empty">Loading tasks…</p>}
           {hasSnapshot && visibleTasks.length === 0 && <div className="empty">
@@ -592,6 +663,7 @@ function Workspace({ member, onExpired, onLogout, signingOut }: {
           </li>)}</ul>
         </section>
         </div>
+        {member && <TeamRecords member={member} onUnauthorized={onExpired} />}
       </div>
     </main>
   );

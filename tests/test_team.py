@@ -69,6 +69,20 @@ class TeamApiTests(unittest.TestCase):
             client.cookies.update(signed_in_cookies)
             self.assertEqual(client.get("/api/tasks").status_code, 401)
 
+    def test_stale_tab_cannot_use_a_different_members_session(self):
+        with self.client() as client:
+            self.login(client, self.SUPERVISOR)
+            stale_header = {"X-WorkUnmute-Member": "Stra%C3%9Fe"}
+            result = client.post(
+                "/api/tasks",
+                json=self.assignment("Stale update", "Meera"),
+                headers=stale_header,
+            )
+            self.assertEqual(result.status_code, 401)
+            self.assertEqual(client.get("/api/tasks").json(), [])
+            self.login(client, self.WORKER)
+            self.assertEqual(client.get("/api/tasks", headers=stale_header).status_code, 200)
+
     def test_signed_in_cookie_security_flags(self):
         with self.client(secure=True) as client:
             response = self.login(client, self.SUPERVISOR)

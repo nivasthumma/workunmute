@@ -9,6 +9,7 @@ import unicodedata
 from dataclasses import dataclass
 from threading import Lock
 from typing import Literal
+from urllib.parse import unquote
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, SecretStr
@@ -149,10 +150,13 @@ def load_team_auth() -> TeamAuth:
 
 def require_member(request: Request) -> Member | None:
     team: TeamAuth = request.app.state.team
+    expected = request.headers.get("X-WorkUnmute-Member")
     if not team.enabled:
+        if expected:
+            raise HTTPException(401, "The team session changed. Sign in again.")
         return None
     member = team.current_member(request)
-    if member is None:
+    if member is None or (expected is not None and unquote(expected) != member.name):
         raise HTTPException(401, "Sign in to access the team board.")
     return member
 
