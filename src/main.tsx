@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import "./styles.css";
 import TeamRecords from "./TeamRecords";
 
-type Task = { id: number; title: string; worker: string; completed: number };
+type Task = { id: number; title: string; worker: string; completed: number; due_date?: string | null };
 type TeamMember = { name: string; role: "supervisor" | "worker" };
 type TeamSession = { enabled: boolean; member: TeamMember | null };
 type Draft =
@@ -95,12 +95,12 @@ async function readApi<T>(response: Response): Promise<T> {
   return result;
 }
 
-type TaskUpdate = { draft: Draft; requestId: string };
+type TaskUpdate = { draft: Draft; requestId: string; dueDate?: string };
 
 function saveTask(update: TaskUpdate, expectedMember: string, signal?: AbortSignal) {
   const { draft, requestId } = update;
   return draft.action === "assign"
-    ? api<Task>("tasks", "POST", { title: draft.title, worker: draft.worker, request_id: requestId }, signal, expectedMember)
+    ? api<Task>("tasks", "POST", { title: draft.title, worker: draft.worker, request_id: requestId, due_date: update.dueDate || null }, signal, expectedMember)
     : api<Task>(`tasks/${draft.task.id}/complete`, "PUT", undefined, signal, expectedMember);
 }
 
@@ -138,7 +138,7 @@ function Workspace({ member, onExpired, onLogout, signingOut }: {
   const testingMic = micTest !== "idle";
   const activeRecognition = useRef<Recognition | null>(null);
   const transcriptField = useRef<HTMLTextAreaElement>(null);
-  const [filter, setFilter] = useState<"all" | "open" | "done">("all");
+  const [filter, setFilter] = useState<"all" | "open" | "done" | "overdue">("all");
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
@@ -159,14 +159,17 @@ function Workspace({ member, onExpired, onLogout, signingOut }: {
     : prompt.example;
   const completed = tasks.filter((task) => task.completed).length;
   const open = tasks.length - completed;
+  const now = new Date();
+  const today = [now.getFullYear(), String(now.getMonth() + 1).padStart(2, "0"), String(now.getDate()).padStart(2, "0")].join("-");
+  const isOverdue = (task: Task) => !task.completed && !!task.due_date && task.due_date < today;
   const visibleTasks = tasks.filter((task) => {
-    const matchesStatus = filter === "all" || !!task.completed === (filter === "done");
+    const matchesStatus = filter === "all" || (filter === "overdue" ? isOverdue(task) : !!task.completed === (filter === "done"));
     return matchesStatus && `${task.title} ${task.worker} #${task.id}`.toLowerCase().includes(query.trim().toLowerCase());
   });
 
   useEffect(() => {
     if (pending) reviewHeading.current?.focus();
-  }, [pending]);
+  }, [pending?.requestId]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -605,6 +608,15 @@ function Workspace({ member, onExpired, onLogout, signingOut }: {
             <p>{pending.draft.action === "assign"
               ? prompt.assignment(pending.draft.worker, pending.draft.title)
               : prompt.complete(pending.draft.task.title)}</p>
+            {pending.draft.action === "assign" && <p>
+              <label>Due date (optional){" "}
+                <input type="date" value={pending.dueDate ?? ""} disabled={busy || listening}
+                  onChange={(event) => {
+                    const dueDate = event.target.value;
+                    setPending((current) => current && { ...current, dueDate });
+                  }} />
+              </label>
+            </p>}
             <div className="buttons">
               <button disabled={busy} onClick={cancelReview}>Cancel or edit</button>
               <button className="primary" disabled={busy} onClick={confirm}>Confirm</button>
@@ -627,7 +639,7 @@ function Workspace({ member, onExpired, onLogout, signingOut }: {
               <input type="search" placeholder="Task, worker, or #ID" value={query} onChange={(event) => setQuery(event.target.value)} />
             </label>
             <div className="filters" role="group" aria-label="Task status">
-              {([["all", "All"], ["open", "Open"], ["done", "Completed"]] as const).map(([value, label]) =>
+              {([["all", "All"], ["open", "Open"], ["overdue", "Overdue"], ["done", "Completed"]] as const).map(([value, label]) =>
                 <button key={value} type="button" aria-pressed={filter === value} onClick={() => setFilter(value)}>{label}</button>
               )}
             </div>
@@ -657,6 +669,7 @@ function Workspace({ member, onExpired, onLogout, signingOut }: {
             <div className="task-details">
               <strong>{task.title}</strong>
               <small>#{task.id} · {task.worker}</small>
+              {task.due_date && <small>{isOverdue(task) ? "Overdue" : "Due"} <time dateTime={task.due_date}>{task.due_date}</time></small>}
             </div>
             {task.completed ? <span className="done">Complete</span>
               : <button disabled={busy || listening || recordingBusy || !!pending || testingMic} onClick={() => { setMessage(""); review({ action: "complete", task }); }}>Mark complete</button>}

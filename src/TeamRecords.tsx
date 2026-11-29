@@ -132,6 +132,9 @@ function Handovers({ member, onUnauthorized }: { member: Member } & Access) {
   const [recipient, setRecipient] = useState("");
   const [message, setMessage] = useState("");
   const waiting = store.loading || store.saving;
+  const outstanding = store.records?.filter((record) =>
+    record.recipient === member.name && !record.acknowledged_at
+  ).length;
 
   async function send(event: FormEvent) {
     event.preventDefault();
@@ -159,7 +162,7 @@ function Handovers({ member, onUnauthorized }: { member: Member } & Access) {
         people.reload();
       }}>Refresh handovers</button>
     </div>
-    <p>Pass an update to a teammate and see when they acknowledge it.</p>
+    {outstanding !== undefined && <p>{outstanding} incoming {outstanding === 1 ? "handover" : "handovers"} awaiting acknowledgment.</p>}
     <form className="team-record-form" onSubmit={(event) => void send(event)}>
       <label>Handover recipient
         <select value={recipient} onChange={(event) => setRecipient(event.target.value)}

@@ -4,6 +4,7 @@ import os
 import re
 import sqlite3
 from contextlib import asynccontextmanager, contextmanager
+from datetime import date
 from functools import lru_cache
 from pathlib import Path
 from threading import Lock
@@ -46,6 +47,9 @@ async def lifespan(_app):
                 completed INTEGER NOT NULL DEFAULT 0
             )
         """)
+        db.execute("BEGIN IMMEDIATE")
+        if "due_date" not in {row["name"] for row in db.execute("PRAGMA table_info(tasks)")}:
+            db.execute("ALTER TABLE tasks ADD COLUMN due_date TEXT")
         initialize_records(db)
     yield
 
@@ -61,7 +65,7 @@ async def private_team_responses(request: Request, call_next):
     return response
 
 
-COLUMNS = "id, title, worker, completed"
+COLUMNS = "id, title, worker, completed, due_date"
 
 
 def task_visibility(member):
@@ -75,6 +79,7 @@ class Transcript(BaseModel):
 
 class Assignment(BaseModel):
     request_id: UUID
+    due_date: date | None = None
     title: str = Field(min_length=1, max_length=140)
     worker: str = Field(min_length=1, max_length=60)
 
@@ -133,16 +138,17 @@ def assign(assignment: Assignment, member: Member | None = Depends(require_membe
     if not title or not worker:
         raise HTTPException(422, "Enter a task and a worker.")
     request_id = str(assignment.request_id)
+    due_date = assignment.due_date.isoformat() if assignment.due_date else None
     with database() as db:
         db.execute(
-            "INSERT INTO tasks (request_id, title, worker) VALUES (?, ?, ?) "
+            "INSERT INTO tasks (request_id, title, worker, due_date) VALUES (?, ?, ?, ?) "
             "ON CONFLICT(request_id) DO NOTHING",
-            (request_id, title, worker),
+            (request_id, title, worker, due_date),
         )
         task = db.execute(
             f"SELECT {COLUMNS} FROM tasks WHERE request_id = ?", (request_id,)
         ).fetchone()
-        if (task["title"], task["worker"]) != (title, worker):
+        if (task["title"], task["worker"], task["due_date"]) != (title, worker, due_date):
             raise HTTPException(409, "That request ID already belongs to a different task.")
         return dict(task)
 

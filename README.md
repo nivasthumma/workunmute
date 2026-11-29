@@ -73,3 +73,7 @@ If a task confirmation cannot reach the server, WorkUnmute queues it in the curr
 Run `python scripts/backup.py data/workunmute.sqlite3 workunmute-backup.sqlite3` from the project directory, substituting the configured database path when needed. The command takes a consistent SQLite snapshot and refuses to overwrite an existing file. Keep backups containing worker records private.
 
 To verify a restore, start another localhost instance on a different port with `WORKUNMUTE_DB` set to a separate copy of the snapshot. Retain the team configuration when checking a team snapshot. Check that the expected records appear before using the copy as the active database.
+
+## Follow up on open work
+
+Add an optional due date while confirming a new assignment. The Overdue filter shows unfinished tasks whose due date has passed in the viewer’s local calendar. The handover panel counts incoming notes awaiting your acknowledgment. Use Refresh handovers to check for incoming updates.
