@@ -80,6 +80,10 @@ function App() {
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [listening, setListening] = useState(false);
+  const [micTest, setMicTest] = useState<"idle" | "starting" | "active">("idle");
+  const [micLevel, setMicLevel] = useState(0);
+  const micCleanup = useRef<(() => void) | null>(null);
+  const testingMic = micTest !== "idle";
   const activeRecognition = useRef<Recognition | null>(null);
   const transcriptField = useRef<HTMLTextAreaElement>(null);
   const [filter, setFilter] = useState<"all" | "open" | "done">("all");
@@ -113,6 +117,7 @@ function App() {
     const recognition = activeRecognition.current;
     activeRecognition.current = null;
     recognition?.abort();
+    micCleanup.current?.();
   }, []);
 
   function speak(text: string) {
@@ -130,8 +135,69 @@ function App() {
     setListening(false);
   }
 
+  function stopMicTest() {
+    micCleanup.current?.();
+    setMicTest("idle");
+    setMicLevel(0);
+  }
+
+  async function startMicTest() {
+    if (micCleanup.current || activeRecognition.current) return;
+    if (!navigator.mediaDevices?.getUserMedia || !window.AudioContext) {
+      setMessage("Microphone testing needs a supported browser on localhost or HTTPS.");
+      return;
+    }
+    let stream: MediaStream | undefined;
+    let context: AudioContext | undefined;
+    let frame = 0;
+    const cleanup = () => {
+      micCleanup.current = null;
+      cancelAnimationFrame(frame);
+      stream?.getTracks().forEach((track) => track.stop());
+      if (context && context.state !== "closed") void context.close().catch(() => {});
+    };
+    micCleanup.current = cleanup;
+    setMicTest("starting");
+    setMessage("");
+    try {
+      context = new AudioContext();
+      const resume = context.resume();
+      void resume.catch(() => {});
+      const input = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (micCleanup.current !== cleanup) {
+        input.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      stream = input;
+      await resume;
+      if (micCleanup.current !== cleanup) return;
+      const analyser = context.createAnalyser();
+      context.createMediaStreamSource(stream).connect(analyser);
+      const samples = new Float32Array(analyser.fftSize);
+      const update = () => {
+        analyser.getFloatTimeDomainData(samples);
+        let energy = 0;
+        for (const sample of samples) energy += sample * sample;
+        setMicLevel(Math.min(100, Math.round(300 * Math.sqrt(energy / samples.length))));
+        frame = requestAnimationFrame(update);
+      };
+      stream.getAudioTracks().forEach((track) => track.addEventListener("ended", () => {
+        if (micCleanup.current !== cleanup) return;
+        stopMicTest();
+        setMessage("Microphone input disconnected. Reconnect it and try again.");
+      }));
+      setMicTest("active");
+      update();
+    } catch (error) {
+      if (micCleanup.current !== cleanup) return;
+      stopMicTest();
+      const code = error instanceof Error ? error.name : "Unknown error";
+      setMessage(`Could not test the microphone (${code}). Check browser permissions and the selected input.`);
+    }
+  }
+
   function listen() {
-    if (!SpeechRecognition || activeRecognition.current) return;
+    if (!SpeechRecognition || activeRecognition.current || micCleanup.current) return;
     window.speechSynthesis?.cancel();
     const recognition = new SpeechRecognition();
     recognition.lang = language;
@@ -207,7 +273,7 @@ function App() {
   }
 
   async function interpret() {
-    if (busy || listening || pending || !transcript.trim()) return;
+    if (busy || listening || pending || micCleanup.current || !transcript.trim()) return;
     setBusy(true);
     setMessage("");
     try {
@@ -286,13 +352,24 @@ function App() {
               <span>{transcript.length}/300</span>
             </div>
             <div className="buttons">
-              <button type="button" onClick={listening ? stopListening : listen} disabled={!SpeechRecognition || busy || !!pending}>
+              <button type="button" onClick={listening ? stopListening : listen} disabled={!SpeechRecognition || busy || !!pending || testingMic}>
                 {listening && !pending ? "Stop microphone" : "Use microphone"}
               </button>
-              <button className="primary" disabled={!transcript.trim() || busy || listening || !!pending || loading}>Review request</button>
+              <button className="primary" disabled={!transcript.trim() || busy || listening || !!pending || loading || testingMic}>Review request</button>
             </div>
             {!SpeechRecognition && <small>Speech input is unavailable in this browser. Type to continue.</small>}
           </form>
+          <div className="examples">
+            <button type="button" disabled={listening || busy || !!pending} onClick={testingMic ? stopMicTest : startMicTest}>
+              {testingMic ? "Stop microphone test" : "Test microphone"}
+            </button>
+          </div>
+          {micTest === "starting" && <p>Waiting for microphone access…</p>}
+          {micTest === "active" && <div className="review">
+            <label htmlFor="mic-level">Microphone input level</label>{" "}
+            <meter id="mic-level" min={0} max={100} value={micLevel} />
+            <p>Speak normally. A moving meter means the browser can hear you. Audio stays in this tab.</p>
+          </div>}
           {pending && <div className="review">
             <h3 ref={reviewHeading} tabIndex={-1}>Confirm update</h3>
             <p>{pending.draft.action === "assign"
@@ -340,7 +417,7 @@ function App() {
               <small>#{task.id} · {task.worker}</small>
             </div>
             {task.completed ? <span className="done">Complete</span>
-              : <button disabled={busy || listening || !!pending} onClick={() => { setMessage(""); review({ action: "complete", task }); }}>Mark complete</button>}
+              : <button disabled={busy || listening || !!pending || testingMic} onClick={() => { setMessage(""); review({ action: "complete", task }); }}>Mark complete</button>}
           </li>)}</ul>
         </section>
         </div>
