@@ -1,11 +1,16 @@
+import io
+import logging
 import os
 import re
 import sqlite3
 from contextlib import asynccontextmanager, contextmanager
+from functools import lru_cache
 from pathlib import Path
+from threading import Lock
 from uuid import UUID
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
+from starlette.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -119,6 +124,56 @@ def complete(task_id: int):
         if task is None:
             raise HTTPException(404, "That task number was not found.")
         return dict(task)
+
+VOICE_MODEL = os.environ.get("WORKUNMUTE_VOICE_MODEL")
+VOICE_LANGUAGES = {"en-IN": "en", "hi-IN": "hi", "te-IN": "te"}
+VOICE_LOCK = Lock()
+MAX_AUDIO_BYTES = 2 * 1024 * 1024
+
+@app.get("/api/voice")
+def voice_status():
+    return {"local": bool(VOICE_MODEL)}
+
+@lru_cache(maxsize=1)
+def local_voice_model():
+    from faster_whisper import WhisperModel
+
+    if not VOICE_MODEL or not Path(VOICE_MODEL).is_dir():
+        raise RuntimeError("WORKUNMUTE_VOICE_MODEL must point to a local model directory")
+    return WhisperModel(VOICE_MODEL, device="cpu", compute_type="int8", local_files_only=True)
+
+def transcribe_recording(audio, language):
+    with VOICE_LOCK:
+        model = local_voice_model()
+        segments, _ = model.transcribe(io.BytesIO(audio), language=language, beam_size=1, vad_filter=True)
+        return " ".join(segment.text.strip() for segment in segments).strip()
+
+@app.post("/api/voice/transcribe")
+async def local_transcription(request: Request, language: str):
+    if not VOICE_MODEL:
+        raise HTTPException(503, "Local transcription is disabled. See the WorkUnmute setup instructions.")
+    if language not in VOICE_LANGUAGES:
+        raise HTTPException(422, "Choose a supported voice language.")
+    media_type = request.headers.get("content-type", "").split(";")[0]
+    if media_type not in {"audio/webm", "audio/ogg", "audio/mp4"}:
+        raise HTTPException(415, "Unsupported recording format.")
+    recording = bytearray()
+    async for chunk in request.stream():
+        if len(recording) + len(chunk) > MAX_AUDIO_BYTES:
+            raise HTTPException(413, "Recording is too large. Try a shorter request.")
+        recording.extend(chunk)
+    if not recording:
+        raise HTTPException(422, "No audio was recorded. Try again.")
+    try:
+        text = await run_in_threadpool(transcribe_recording, recording, VOICE_LANGUAGES[language])
+    except Exception:
+        logging.getLogger(__name__).exception("Local transcription failed")
+        raise HTTPException(503, "Local transcription failed. Check the WorkUnmute server log.")
+    if not text:
+        raise HTTPException(422, "No speech was detected. Try again.")
+    if len(text) > 300:
+        raise HTTPException(422, "The transcript is too long. Try a shorter request.")
+    return {"text": text}
 
 if Path("dist").is_dir():
     app.mount("/", StaticFiles(directory="dist", html=True))

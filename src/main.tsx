@@ -80,6 +80,21 @@ function App() {
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [listening, setListening] = useState(false);
+  const [localVoice, setLocalVoice] = useState(false);
+  const [recording, setRecording] = useState<"idle" | "starting" | "active" | "transcribing">("idle");
+  const localSession = useRef<{ stop: () => void; cancel: () => void } | null>(null);
+  const recordingBusy = recording !== "idle";
+
+  useEffect(() => {
+    let active = true;
+    api<{ local: boolean }>("voice").then(({ local }) => {
+      if (active) setLocalVoice(local);
+    }).catch(() => {});
+    return () => {
+      active = false;
+      localSession.current?.cancel();
+    };
+  }, []);
   const [micTest, setMicTest] = useState<"idle" | "starting" | "active">("idle");
   const [micLevel, setMicLevel] = useState(0);
   const micCleanup = useRef<(() => void) | null>(null);
@@ -142,7 +157,7 @@ function App() {
   }
 
   async function startMicTest() {
-    if (micCleanup.current || activeRecognition.current) return;
+    if (micCleanup.current || activeRecognition.current || localSession.current) return;
     if (!navigator.mediaDevices?.getUserMedia || !window.AudioContext) {
       setMessage("Microphone testing needs a supported browser on localhost or HTTPS.");
       return;
@@ -193,6 +208,91 @@ function App() {
       stopMicTest();
       const code = error instanceof Error ? error.name : "Unknown error";
       setMessage(`Could not test the microphone (${code}). Check browser permissions and the selected input.`);
+    }
+  }
+
+  async function recordLocally() {
+    if (localSession.current || micCleanup.current || activeRecognition.current) return;
+    if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
+      setMessage("Local recording needs a supported browser on localhost or HTTPS.");
+      return;
+    }
+    window.speechSynthesis?.cancel();
+    let stream: MediaStream | undefined;
+    let recorder: MediaRecorder | undefined;
+    let timer = 0;
+    const controller = new AbortController();
+    const chunks: Blob[] = [];
+    const release = () => {
+      window.clearTimeout(timer);
+      stream?.getTracks().forEach((track) => track.stop());
+    };
+    const finish = () => {
+      release();
+      if (localSession.current === session) {
+        localSession.current = null;
+        setRecording("idle");
+      }
+    };
+    const session = {
+      stop: () => { if (recorder?.state === "recording") recorder.stop(); },
+      cancel: () => {
+        localSession.current = null;
+        controller.abort();
+        session.stop();
+        release();
+      },
+    };
+    localSession.current = session;
+    setRecording("starting");
+    setMessage("");
+    try {
+      const input = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (localSession.current !== session) {
+        input.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      stream = input;
+      recorder = new MediaRecorder(stream, { audioBitsPerSecond: 64_000 });
+      recorder.ondataavailable = ({ data }) => {
+        if (data.size) chunks.push(data);
+      };
+      recorder.onerror = () => {
+        if (localSession.current !== session) return;
+        finish();
+        setMessage("Audio recording stopped unexpectedly. Try again.");
+      };
+      recorder.onstop = async () => {
+        release();
+        if (localSession.current !== session) return;
+        setRecording("transcribing");
+        try {
+          const type = chunks[0]?.type || recorder?.mimeType || "audio/webm";
+          const response = await fetch(`/api/voice/transcribe?language=${encodeURIComponent(language)}`, {
+            method: "POST",
+            body: new Blob(chunks, { type }),
+            signal: controller.signal,
+          });
+          const result = await response.json();
+          if (!response.ok) throw new Error(result.detail || "Local transcription failed.");
+          setTranscript(result.text);
+          setMessage("Check the transcript before reviewing.");
+        } catch (error) {
+          if (!controller.signal.aborted) {
+            setMessage(error instanceof Error ? error.message : "Local transcription failed.");
+          }
+        } finally {
+          finish();
+        }
+      };
+      recorder.start();
+      setRecording("active");
+      timer = window.setTimeout(session.stop, 30_000);
+    } catch (error) {
+      if (localSession.current !== session) return;
+      finish();
+      const code = error instanceof Error ? error.name : "Unknown error";
+      setMessage(`Could not start recording (${code}). Check your microphone permission.`);
     }
   }
 
@@ -273,7 +373,7 @@ function App() {
   }
 
   async function interpret() {
-    if (busy || listening || pending || micCleanup.current || !transcript.trim()) return;
+    if (busy || listening || pending || micCleanup.current || localSession.current || !transcript.trim()) return;
     setBusy(true);
     setMessage("");
     try {
@@ -316,7 +416,7 @@ function App() {
         <a className="brand" href="#top"><span className="brand-mark" aria-hidden="true">∿</span>WorkUnmute</a>
         <nav aria-label="Workspace"><a href="#voice">Voice desk</a><a href="#board">Task board</a></nav>
         <label>Voice language
-          <select value={language} disabled={busy || listening || !!pending} onChange={(event) => setLanguage(event.target.value)}>
+          <select value={language} disabled={busy || listening || recordingBusy || !!pending} onChange={(event) => setLanguage(event.target.value)}>
             <option value="en-IN">English (India)</option>
             <option value="hi-IN">हिन्दी</option>
             <option value="te-IN">తెలుగు</option>
@@ -335,32 +435,36 @@ function App() {
         </dl>
         <div className="workspace">
         <section id="voice" aria-labelledby="voice-title" className="voice-panel">
-          <div className={`voice-header ${listening ? "is-listening" : ""}`}>
+          <div className={`voice-header ${listening || recording === "active" ? "is-listening" : ""}`}>
             <div className="wave" aria-hidden="true">{[11, 22, 37, 24, 15, 31, 17].map((height, index) =>
               <i key={index} style={{ height, animationDelay: `${index * 70}ms` }} />
             )}</div>
             <h2 id="voice-title">Give an update</h2>
-            <p>{listening ? "Listening…" : "Speak or type a task request."}</p>
+            <p>{recording === "active" ? "Recording…" : recording === "transcribing" ? "Transcribing locally…" : recording === "starting" ? "Starting microphone…" : listening ? "Listening…" : "Speak or type a task request."}</p>
           </div>
           <div className="voice-body">
           <form aria-busy={busy} onSubmit={(event) => { event.preventDefault(); void interpret(); }}>
             <label htmlFor="transcript">Say or type your request</label>
             <textarea id="transcript" ref={transcriptField} maxLength={300} placeholder={prompt.example} value={transcript}
-              disabled={busy || listening || !!pending} onChange={(event) => setTranscript(event.target.value)} />
+              disabled={busy || listening || recordingBusy || !!pending} onChange={(event) => setTranscript(event.target.value)} />
             <div className="examples">
-              <button type="button" disabled={busy || listening || !!pending} onClick={() => { setTranscript(prompt.example); transcriptField.current?.focus(); }}>Try an example</button>
+              <button type="button" disabled={busy || listening || recordingBusy || !!pending} onClick={() => { setTranscript(prompt.example); transcriptField.current?.focus(); }}>Try an example</button>
               <span>{transcript.length}/300</span>
             </div>
             <div className="buttons">
-              <button type="button" onClick={listening ? stopListening : listen} disabled={!SpeechRecognition || busy || !!pending || testingMic}>
-                {listening && !pending ? "Stop microphone" : "Use microphone"}
+              <button type="button" onClick={localVoice
+                  ? recording === "active" ? () => localSession.current?.stop() : recordLocally
+                  : listening ? stopListening : listen}
+                disabled={(!localVoice && !SpeechRecognition) || busy || !!pending || testingMic || recording === "starting" || recording === "transcribing"}>
+                {(listening && !pending) || recording === "active" ? "Stop microphone" : "Use microphone"}
               </button>
-              <button className="primary" disabled={!transcript.trim() || busy || listening || !!pending || loading || testingMic}>Review request</button>
+              <button className="primary" disabled={!transcript.trim() || busy || listening || recordingBusy || !!pending || loading || testingMic}>Review request</button>
             </div>
-            {!SpeechRecognition && <small>Speech input is unavailable in this browser. Type to continue.</small>}
+            {localVoice && <small>Local recording stops after 30 seconds or when you click Stop microphone.</small>}
+            {!localVoice && !SpeechRecognition && <small>Speech input is unavailable in this browser. Type to continue.</small>}
           </form>
           <div className="examples">
-            <button type="button" disabled={listening || busy || !!pending} onClick={testingMic ? stopMicTest : startMicTest}>
+            <button type="button" disabled={listening || recordingBusy || busy || !!pending} onClick={testingMic ? stopMicTest : startMicTest}>
               {testingMic ? "Stop microphone test" : "Test microphone"}
             </button>
           </div>
@@ -378,11 +482,11 @@ function App() {
             <div className="buttons">
               <button disabled={busy} onClick={cancelReview}>Cancel or edit</button>
               <button className="primary" disabled={busy} onClick={confirm}>Confirm</button>
-              {SpeechRecognition && <button disabled={busy} onClick={listening ? stopListening : listen}>
+              {!localVoice && SpeechRecognition && <button disabled={busy} onClick={listening ? stopListening : listen}>
                 {listening ? "Stop microphone" : "Answer by voice"}
               </button>}
             </div>
-            {SpeechRecognition && <small>Say “{prompt.yes}” to save or “{prompt.no}” to cancel.</small>}
+            {!localVoice && SpeechRecognition && <small>Say “{prompt.yes}” to save or “{prompt.no}” to cancel.</small>}
           </div>}
           <p role="status" className="feedback">{message}</p>
           </div>
@@ -417,7 +521,7 @@ function App() {
               <small>#{task.id} · {task.worker}</small>
             </div>
             {task.completed ? <span className="done">Complete</span>
-              : <button disabled={busy || listening || !!pending || testingMic} onClick={() => { setMessage(""); review({ action: "complete", task }); }}>Mark complete</button>}
+              : <button disabled={busy || listening || recordingBusy || !!pending || testingMic} onClick={() => { setMessage(""); review({ action: "complete", task }); }}>Mark complete</button>}
           </li>)}</ul>
         </section>
         </div>
