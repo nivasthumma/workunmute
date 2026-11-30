@@ -127,9 +127,9 @@ ASSIGN = (
     r"(?P<worker>.+?) కి (?P<title>.+?) (?:పని )?(?:ఇవ్వండి|assign చేయండి)",
 )
 COMPLETE = (
-    r"(?:please )?(?:mark )?task (\d{1,19}) (?:as )?(?:done|complete|completed)",
-    r"(?:i )?(?:finished|completed) task (\d{1,19})",
-    r"(?:task|काम|పని) (\d{1,19}) (?:हो गया|पूरा हुआ|పూర్తయింది|done అయింది)",
+    r"(?:please )?(?:mark )?task (?:number |no |#)?#?(\d{1,19}) (?:is |as )?(?:done|complete|completed|finished)",
+    r"(?:i )?(?:finished|completed|have finished|have completed) task (?:number |no |#)?#?(\d{1,19})",
+    r"(?:task|काम|పని) (?:नंबर |నంబర్ )?(\d{1,19}) (?:हो गया|पूरा हुआ|पूरा हो गया|పూర్తయింది|పూర్తి అయింది|done అయింది)",
 )
 DIGITS = str.maketrans("०१२३४५६७८९౦౧౨౩౪౫౬౭౮౯", "01234567890123456789")
 MAX_TASK_ID = 2**63 - 1
@@ -158,8 +158,51 @@ def number_words_to_digits(phrase):
     return TASK_NUMBER_WORD.sub(swap, phrase)
 
 
+INDIC_CONSONANTS = {}
+for _latin, _letters in {
+    "k": "कక", "kh": "खఖ", "g": "गగ", "gh": "घఘ", "ch": "चచ", "chh": "छఛ", "j": "जజ", "jh": "झఝ",
+    "t": "टतటత", "th": "ठथఠథ", "d": "डदడద", "dh": "ढधఢధ", "n": "णनङञణనఙఞ", "p": "पప", "ph": "फఫ",
+    "b": "बబ", "bh": "भభ", "m": "मమ", "y": "यయ", "r": "रర", "l": "लళల", "v": "वవ", "sh": "शषశష",
+    "s": "सస", "h": "हహ",
+}.items():
+    for _letter in _letters:
+        INDIC_CONSONANTS[_letter] = _latin
+INDIC_VOWELS = {
+    "अ": "a", "आ": "a", "इ": "i", "ई": "i", "उ": "u", "ऊ": "u", "ए": "e", "ऐ": "ai", "ओ": "o", "औ": "au",
+    "అ": "a", "ఆ": "a", "ఇ": "i", "ఈ": "i", "ఉ": "u", "ఊ": "u", "ఎ": "e", "ఏ": "e", "ఐ": "ai", "ఒ": "o", "ఓ": "o", "ఔ": "au",
+}
+INDIC_SIGNS = {
+    "ा": "a", "ि": "i", "ी": "i", "ु": "u", "ू": "u", "े": "e", "ै": "ai", "ो": "o", "ौ": "au", "ृ": "ri",
+    "ా": "a", "ి": "i", "ీ": "i", "ు": "u", "ూ": "u", "ె": "e", "ే": "e", "ై": "ai", "ొ": "o", "ో": "o", "ౌ": "au",
+    "्": "", "్": "", "ं": "n", "ం": "n", "ँ": "n", "़": "",
+}
+
+
+def romanize(name):
+    """Rough Devanagari/Telugu to Latin spelling, enough to compare names such as मीरा, మీరా and Meera."""
+    out, pending = [], False
+    for char in name:
+        if char in INDIC_CONSONANTS:
+            if pending:
+                out.append("a")
+            out.append(INDIC_CONSONANTS[char])
+            pending = True
+        elif char in INDIC_SIGNS:
+            out.append(INDIC_SIGNS[char])
+            pending = False
+        else:
+            if pending and not char.isspace():
+                out.append("a")
+            if pending and char.isspace():
+                pending = False
+            out.append(INDIC_VOWELS.get(char, char))
+            pending = False
+    # A final consonant without a vowel sign keeps no vowel (किरण -> kiran), matching how names are written in English.
+    return "".join(out)
+
+
 def name_sound(name):
-    key = member_key(name)
+    key = member_key(romanize(member_key(name)))
     for spelling, sound in NAME_SOUNDS:
         key = key.replace(spelling, sound)
     return key
@@ -189,7 +232,10 @@ def interpret(transcript: Transcript, request: Request, member: Member | None = 
             fields = match.groupdict()
             if len(fields["title"]) <= 140 and len(fields["worker"]) <= 60:
                 require_supervisor(member)
-                fields["worker"] = match_known_name(fields["worker"], known_names(request.app.state.team, member))
+                team = request.app.state.team
+                # Team members are the source of truth for names; otherwise fall back to existing assignees.
+                roster = [record.name for record in team.members.values()] if team.enabled else []
+                fields["worker"] = match_known_name(fields["worker"], roster or known_names(team, member))
                 return {"action": "assign", **fields}
     completion_phrase = number_words_to_digits(phrase.translate(DIGITS))
     for pattern in COMPLETE:

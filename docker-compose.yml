@@ -6,7 +6,7 @@ services:
       - WORKUNMUTE_TEAM_CODES
       - WORKUNMUTE_TEAM_SECURE_COOKIE
     ports:
-      - "127.0.0.1:${WORKUNMUTE_PORT:-8000}:8000"
+      - "${WORKUNMUTE_PORT:-8000}:8000"
     volumes:
       - data:/app/data
 volumes:

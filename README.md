@@ -1,10 +1,21 @@
 # WorkUnmute
 
-A voice-first prototype for assigning and completing tasks on a shared frontline team board.
+Assign work by voice, and see it done on a shared board. WorkUnmute is a voice-first task board for India's frontline retail teams. It works in Indian English, Hindi and Telugu. Theme: Livelihoods and small business.
+
+## Quick start (for judges)
+
+1. Run `docker compose up --build`, then open http://localhost:8000. No `.env` file and no API keys are needed.
+2. Click **Use microphone** and say “Assign restock shelf to Meera”, then click **Stop microphone**. Or click **Try an example**, or type it.
+3. Click **Review request**, then **Confirm**, or click **Answer by voice** and say “confirm”. The task appears on the board.
+4. Say or type “Task 1 done”, then review and confirm. The task is marked complete.
+
+Voice runs on Whisper inside the browser by default. The first use downloads about 100 MB once: the 77 MB speech model from Hugging Face plus a 27 MB runtime that the app serves itself. The voice desk shows the download progress. Hindi and Telugu use the browser's speech service first, which works best in Chrome or Edge. Typing always works.
+
+**Live demo:** https://workunmute.vercel.app. The sign-in page lists the public demo codes for a supervisor (Kiran) and a worker (Meera). Open the two roles in separate browser profiles to see a task move from one board to the other. Use fictional data only.
 
 ## Run locally
 
-With Docker Compose, optionally copy `.env.example` to `.env` to customize the port. Run `docker compose up --build` and open http://localhost:8000. SQLite data lives in the Compose volume.
+With Docker Compose, run `docker compose up --build` and open http://localhost:8000. No `.env` file or API keys are needed; optionally copy `.env.example` to `.env` to change the port. Compose publishes the port on all interfaces, so use fictional data on shared networks. SQLite data lives in the Compose volume.
 
 Without Docker, use Node 20.19+ or 22.12+ and Python 3.10+. Run `npm ci`, `npm run build`, `python -m pip install -r requirements.txt`, then `python -m uvicorn app:app` from the repository root. Local data lives under `data/`.
 
@@ -16,7 +27,7 @@ Without Docker, use Node 20.19+ or 22.12+ and Python 3.10+. Run `npm ci`, `npm r
 4. Use the task number in “Task 1 done” or choose **Mark complete** from the board and confirm.
 5. Reload to see the completed task persist.
 
-The first phase uses phrase matching with examples in Indian English, Hindi, and Telugu, including selected phrases that mix English with Hindi or Telugu. If the proposed action is wrong, select **Cancel or edit** and correct the transcript before reviewing it again. Browser speech recognition may use an online service and can vary with device, language, accent, and noise. Use typed requests if voice recognition fails. The app stores task records locally. This is a single-device demo with no accounts or access controls. Use sample tasks and fictional worker names. Shift handovers and wage records are outside this first workflow.
+Commands are understood by phrase matching in Indian English, Hindi, and Telugu, including phrases that mix English with Hindi or Telugu. Spoken task numbers such as “task two” work, and names spoken in another script, such as मीरा or మీరా, match the team member Meera. If the proposed action is wrong, select **Cancel or edit** and correct the transcript before reviewing it again. Whisper runs on the device. Browser speech recognition may use an online service. Accuracy can vary with device, language, accent, and noise, so typed requests always work as a fallback. Without team access codes, the app runs as a single-device board with no accounts. Team mode, described below, adds supervisor and worker roles, shift handovers and a private wage log. Use sample tasks and fictional worker names.
 
 ## Verify the prototype
 

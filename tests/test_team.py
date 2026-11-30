@@ -35,6 +35,19 @@ class TeamApiTests(unittest.TestCase):
         self.addCleanup(environment.stop)
         return TestClient(app.app, base_url="https://testserver" if secure else "http://testserver")
 
+    def test_names_spoken_in_other_scripts_reach_the_team_member(self):
+        team = {
+            self.SUPERVISOR: {"name": "Kiran", "role": "supervisor"},
+            self.WORKER: {"name": "Meera", "role": "worker"},
+        }
+        with patch.object(self, "TEAM", team), self.client() as client:
+            self.assertEqual(client.post("/api/team/login", json={"code": self.SUPERVISOR}).status_code, 200)
+            for phrase in ("मीरा को शेल्फ भरने का काम दो", "మీరా కి షెల్ఫ్ నింపే పని ఇవ్వండి",
+                           "Assign restock shelf to Mira.", "Assign restock shelf to Mohan"):
+                with self.subTest(phrase=phrase):
+                    result = client.post("/api/interpret", json={"text": phrase}).json()
+                    self.assertEqual(result["worker"], "Mohan" if "Mohan" in phrase else "Meera")
+
     def test_disabled_team_preserves_public_task_workflow(self):
         with self.client(enabled=False) as client:
             state = client.get("/api/team")

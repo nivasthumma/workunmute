@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { Activity, ArrowRight, AudioLines, Check, CircleCheck, ClipboardList, Clock3, KeyRound, LayoutList, LockKeyhole, Mic, NotebookPen, Search, Square, Volume2 } from "lucide-react";
 import "./styles.css";
 import TeamRecords from "./TeamRecords";
-import { browserWhisperSupported, transcribeInBrowser, warmUpWhisper } from "./browserTranscription";
+import { browserWhisperSupported, canPreloadWhisper, preloadWhisper, transcribeInBrowser, whisperStatus } from "./browserTranscription";
 
 type VoiceEngine = "server-whisper" | "browser-whisper" | "speech";
 const engineNames: Record<VoiceEngine, string> = {
@@ -148,6 +148,17 @@ function Workspace({ member, onExpired, onLogout, signingOut }: {
   const [recording, setRecording] = useState<"idle" | "starting" | "active" | "transcribing">("idle");
   const localSession = useRef<{ stop: () => void; cancel: () => void } | null>(null);
   const recordingBusy = recording !== "idle";
+  const voiceModel = useSyncExternalStore(whisperStatus.subscribe, whisperStatus.get);
+  // Teammates' names prime Whisper, so it spells them the way the team does.
+  const [teammates, setTeammates] = useState<string[]>([]);
+  useEffect(() => {
+    if (!member) return;
+    let active = true;
+    api<{ name: string }[]>("handovers/recipients")
+      .then((people) => { if (active) setTeammates(people.map((person) => person.name)); })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [member?.name]);
   // Whisper is the default voice engine. Browser speech recognition is the fallback, and typing always works.
   const whisperEngines: VoiceEngine[] = [
     ...(localVoice ? ["server-whisper" as const] : []),
@@ -182,7 +193,9 @@ function Workspace({ member, onExpired, onLogout, signingOut }: {
   useEffect(() => {
     let active = true;
     api<{ local: boolean }>("voice").then(({ local }) => {
-      if (active) setLocalVoice(local);
+      if (!active) return;
+      setLocalVoice(local);
+      if (!local && browserWhisperSupported && canPreloadWhisper()) preloadWhisper();
     }).catch(() => {});
     return () => {
       active = false;
@@ -377,7 +390,14 @@ function Workspace({ member, onExpired, onLogout, signingOut }: {
     }
   }
 
-  async function recordLocally(target: "server-whisper" | "browser-whisper") {
+  function answerReview(spoken: string) {
+    const answer = spoken.toLowerCase().replace(/[\s.,!?।"“”]+/gu, " ").trim();
+    if (answer === prompt.yes) void confirm();
+    else if (answer === prompt.no) cancelReview();
+    else setMessage(`Heard “${spoken}”. Say “${prompt.yes}” or “${prompt.no}”, or use the buttons.`);
+  }
+
+  async function recordLocally(target: "server-whisper" | "browser-whisper", mode: "request" | "answer" = "request") {
     if (localSession.current || micCleanup.current || activeRecognition.current) return;
     if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
       setMessage("Local recording needs a supported browser on localhost or HTTPS.");
@@ -437,9 +457,13 @@ function Workspace({ member, onExpired, onLogout, signingOut }: {
           const audio = new Blob(chunks, { type });
           let text: string;
           if (target === "browser-whisper") {
-            setMessage("Transcribing with Whisper in this browser. The first run downloads the model and can take a minute.");
-            const names = [...new Set([...tasks.map((task) => task.worker), ...(member ? [member.name] : [])])];
-            text = await transcribeInBrowser(audio, language, names, controller.signal);
+            setMessage(whisperStatus.get().state === "ready"
+              ? "Transcribing with Whisper in this browser…"
+              : "Transcribing with Whisper in this browser. The first run downloads the model and can take a minute.");
+            const names = [...new Set([...teammates, ...tasks.map((task) => task.worker), ...(member ? [member.name] : [])])];
+            text = await transcribeInBrowser(audio, language, names, controller.signal,
+              // No prompt for yes/no answers: Whisper can echo a prompt on silence, which must never confirm.
+              mode === "answer" ? "" : undefined);
           } else {
             const response = await fetch(`/api/voice/transcribe?language=${encodeURIComponent(language)}`, {
               method: "POST",
@@ -452,6 +476,10 @@ function Workspace({ member, onExpired, onLogout, signingOut }: {
           if (controller.signal.aborted) return;
           if (!text.trim() || text.length > 300) {
             setMessage("Try a short, clear request or type it instead.");
+            return;
+          }
+          if (mode === "answer") {
+            answerReview(text);
             return;
           }
           setTranscript(text);
@@ -469,7 +497,7 @@ function Workspace({ member, onExpired, onLogout, signingOut }: {
       };
       recorder.start();
       setRecording("active");
-      if (target === "browser-whisper") warmUpWhisper();
+      if (target === "browser-whisper") preloadWhisper();
       timer = window.setTimeout(session.stop, 30_000);
     } catch (error) {
       if (localSession.current !== session) return;
@@ -539,10 +567,7 @@ function Workspace({ member, onExpired, onLogout, signingOut }: {
         setMessage("Check the transcript before reviewing.");
         return;
       }
-      const answer = spoken.toLowerCase().replace(/[.!?।]+$/u, "");
-      if (answer === prompt.yes) void confirm();
-      else if (answer === prompt.no) cancelReview();
-      else setMessage(`Say “${prompt.yes}” or “${prompt.no}”, or use the buttons.`);
+      answerReview(spoken);
     };
     recognition.onerror = ({ error }) => {
       if (activeRecognition.current !== recognition) return;
@@ -735,7 +760,7 @@ function Workspace({ member, onExpired, onLogout, signingOut }: {
               </button>
               <button className="primary" disabled={!transcript.trim() || busy || listening || recordingBusy || !!pending || loading || testingMic}>Review request <ArrowRight aria-hidden="true" /></button>
             </div>
-            {engine && <small className="voice-engine">Voice: {engineNames[engine]}.{engine === "speech" && enginePreference === "auto" && language !== "en-IN" && " It is usually more accurate for Hindi and Telugu."}{whisperEngine && " Click Stop microphone when finished. Recording stops automatically after 30 seconds."}</small>}
+            {engine && <small className="voice-engine">Voice: {engineNames[engine]}.{engine === "speech" && enginePreference === "auto" && language !== "en-IN" && " It is usually more accurate for Hindi and Telugu."}{engine === "browser-whisper" && voiceModel.state === "loading" && ` Preparing the voice model (one-time download): ${voiceModel.percent}%.`}{engine === "browser-whisper" && voiceModel.state === "ready" && " Voice model ready."}{whisperEngine && " Click Stop microphone when finished."}</small>}
             {!engine && <small>Speech input is unavailable in this browser. Type to continue.</small>}
             {!pending && canSwitchEngine && <button type="button" className="engine-switch"
               disabled={busy || listening || recordingBusy || offlinePreparing || testingMic} onClick={() => switchEngine(!whisperEngine)}>
@@ -774,8 +799,13 @@ function Workspace({ member, onExpired, onLogout, signingOut }: {
               {engine === "speech" && <button disabled={busy || offlinePreparing} onClick={listening ? stopListening : listen}>
                 <Volume2 aria-hidden="true" />{listening ? "Stop microphone" : "Answer by voice"}
               </button>}
+              {(engine === "browser-whisper" || engine === "server-whisper") && <button
+                disabled={busy || recording === "starting" || recording === "transcribing"}
+                onClick={recording === "active" ? () => localSession.current?.stop() : () => void recordLocally(engine, "answer")}>
+                <Volume2 aria-hidden="true" />{recording === "active" ? "Stop microphone" : recording === "transcribing" ? "Listening…" : "Answer by voice"}
+              </button>}
             </div>
-            {engine === "speech" && <small>Say “{prompt.yes}” to save or “{prompt.no}” to cancel.</small>}
+            {engine && <small>Say “{prompt.yes}” to save or “{prompt.no}” to cancel.</small>}
           </div>}
           <p role="status" className="feedback">{message}</p>
           {offlineOffer && engine === "speech" && SpeechRecognition?.available && !offlineLocales[language] && <button type="button" disabled={offlinePreparing || listening || busy || testingMic} onClick={() => void prepareOfflineSpeech()}>

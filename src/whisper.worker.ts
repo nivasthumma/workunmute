@@ -25,13 +25,47 @@ type Speech = AutomaticSpeechRecognitionPipeline & {
     generate(options: { inputs: unknown; decoder_input_ids: number[]; max_new_tokens: number }): Promise<Ids>;
   };
 };
+type Progress = { status: string; file?: string; loaded?: number; total?: number };
+export type WorkerReply =
+  | { type: "progress"; loaded: number; total: number }
+  | { type: "ready" }
+  | { type: "load-error" }
+  | { type: "result"; text: string }
+  | { type: "error" };
 
 let model: Promise<Speech> | undefined;
 const loadSpeechModel = pipeline as unknown as (
   task: "automatic-speech-recognition",
   modelId: string,
-  options: { device: "wasm"; dtype: "q8"; revision: string },
+  options: { device: "wasm"; dtype: "q8"; revision: string; progress_callback: (progress: Progress) => void },
 ) => Promise<Speech>;
+
+const files = new Map<string, { loaded: number; total: number }>();
+const reply = (message: WorkerReply) => self.postMessage(message);
+
+function load() {
+  model ??= loadSpeechModel("automatic-speech-recognition", MODEL, {
+    device: "wasm",
+    dtype: "q8",
+    revision: REVISION,
+    progress_callback: (progress) => {
+      if (progress.status !== "progress" || !progress.file || !progress.total) return;
+      files.set(progress.file, { loaded: progress.loaded ?? 0, total: progress.total });
+      let loaded = 0;
+      let total = 0;
+      files.forEach((file) => { loaded += file.loaded; total += file.total; });
+      reply({ type: "progress", loaded, total });
+    },
+  }).then((speech) => {
+    reply({ type: "ready" });
+    return speech;
+  }, (error) => {
+    model = undefined;
+    reply({ type: "load-error" });
+    throw error;
+  });
+  return model;
+}
 
 // Whisper reads earlier text placed before <|startoftranscript|> as context. Feeding it the team's names and the
 // command style, in the language's own script, fixes misheard names and keeps Hindi in Devanagari.
@@ -48,21 +82,24 @@ async function transcribeWithPrompt(speech: Speech, samples: Float32Array, code:
   return speech.tokenizer.decode(ids, { skip_special_tokens: true }).trim();
 }
 
-self.onmessage = async ({ data }: MessageEvent<{ samples?: Float32Array; language?: string; code?: string; prompt?: string; warm?: boolean }>) => {
+type Request = { type: "load" } | { type: "transcribe"; samples: Float32Array; language: string; code: string; prompt?: string };
+
+self.onmessage = async ({ data }: MessageEvent<Request>) => {
+  if (data.type === "load") {
+    load().catch(() => {});
+    return;
+  }
   try {
-    model ??= loadSpeechModel("automatic-speech-recognition", MODEL, { device: "wasm", dtype: "q8", revision: REVISION });
-    const speech = await model;
-    if (data.warm || !data.samples) return;
+    const speech = await load();
     let text: string;
-    if (data.prompt && data.code) {
+    if (data.prompt) {
       text = await transcribeWithPrompt(speech, data.samples, data.code, data.prompt);
     } else {
       const result = await speech(data.samples, { language: data.language, task: "transcribe" });
       text = (Array.isArray(result) ? result[0]?.text : result.text)?.trim() ?? "";
     }
-    self.postMessage({ text });
+    reply({ type: "result", text });
   } catch {
-    model = undefined;
-    if (!data.warm) self.postMessage({ error: true });
+    reply({ type: "error" });
   }
 };

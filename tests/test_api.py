@@ -45,7 +45,8 @@ class TaskApiTests(unittest.TestCase):
             for phrase, expected in cases:
                 with self.subTest(phrase=phrase):
                     self.assertEqual(client.post("/api/interpret", json={"text": phrase}).json(), expected)
-            for phrase in ("Mark task two as complete.", "काम दो हो गया।", "పని రెండు పూర్తయింది"):
+            for phrase in ("Mark task two as complete.", "काम दो हो गया।", "పని రెండు పూర్తయింది",
+                           "Task 2 is done.", "Task #2 done", "Task number 2 done"):
                 with self.subTest(phrase=phrase):
                     result = client.post("/api/interpret", json={"text": phrase})
                     self.assertEqual(result.status_code, 200, result.text)
