@@ -43,6 +43,26 @@ class TeamApiTests(unittest.TestCase):
             response = client.post("/api/tasks", json=self.assignment("Restock shelves", "Meera"))
             self.assertEqual(response.status_code, 201)
 
+    def test_demo_sign_in_requires_opt_in_and_loopback(self):
+        options = {"base_url": "http://localhost", "client": ("127.0.0.1", 50000)}
+        with patch.dict("os.environ", {"WORKUNMUTE_LOCAL_DEMO": "0"}):
+            with TestClient(app.app, **options) as client:
+                self.assertEqual(client.post("/api/team/demo-login", json={"role": "worker"}).status_code, 404)
+
+        with patch.dict("os.environ", {
+            "WORKUNMUTE_LOCAL_DEMO": "1",
+            "WORKUNMUTE_TEAM_CODES": "",
+            "WORKUNMUTE_TEAM_SECURE_COOKIE": "false",
+        }):
+            with TestClient(app.app, **options) as client:
+                self.assertTrue(client.get("/api/team").json()["demo"])
+                response = client.post("/api/team/demo-login", json={"role": "worker"})
+                self.assertEqual(response.json()["member"], {"name": "Meera", "role": "worker"})
+                self.assertEqual(client.get("/api/wages").status_code, 200)
+                self.assertEqual(client.post(
+                    "/api/team/demo-login", json={"role": "supervisor"}, headers={"Host": "example.org"},
+                ).status_code, 404)
+
     def test_enabled_team_requires_a_valid_code(self):
         with self.client() as client:
             self.assertEqual(client.get("/api/team").json(), {"enabled": True, "member": None})

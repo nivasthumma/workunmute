@@ -71,4 +71,12 @@ Earlier recording and deck measurements above refer to previous builds.
 ### Refreshed portfolio handoff
 
 - The assets show source revision `5409759`, including the fixed header and responsive workspace. A signed-in Chromium run verified transcript correction, a due-today assignment, worker confirmation on mobile, automatic supervisor updates, and persistence after reload.
-- The local `output/pdf/WorkUnmute-deck.pdf` has seven pages and is 333,774 bytes. The local `output/video/WorkUnmute-demo.mp4` runs 70.96 seconds and is 905,979 bytes. The walkthrough uses screenshots from the tested app, captions, synthetic narration, simulated speech recognition, and fictional records.
+- The local `output/pdf/WorkUnmute-deck.pdf` has 10 pages and is 336,750 bytes. The revised local `output/video/WorkUnmute-demo.mp4` runs 82.32 seconds and is 1,255,221 bytes. The walkthrough uses screenshots from the tested app, captions, slower synthetic narration with pauses between scenes, simulated speech recognition, and fictional records.
+
+### Round 2 checklist supplied by the user
+
+- The supplied checklist calls for a public repository that starts with Compose, exposes the main screen on its mapped port, and starts without secrets or a local `.env`. The public repo maps localhost port 8000 by default and includes `.env.example`. The earlier linked CI run is evidence for the Compose workflow. A fresh Compose run at the latest revision was not performed for this checklist update.
+- The checklist asks for about 300 lines of original code written during the hackathon. Physical line counts are available, while qualifying lines and their authorship and timing were not audited.
+- The checklist specifies a public or unlisted YouTube demo of at most three minutes. The local MP4 is within that runtime and remains local.
+- The checklist calls for text covering the problem and solution, audience and potential size, dependencies and fallbacks, and launch. The revised deck covers each topic with extractable text. The audience figure is an illustrative pilot scenario.
+- A hosted live link is optional under the supplied checklist. The exact shared problem statement, judging rubric, cutoff in IST, PDF file caps, and any additional Wispr Flow requirement remain unverified.

@@ -32,6 +32,10 @@ class Login(BaseModel):
     code: SecretStr
 
 
+class DemoLogin(BaseModel):
+    role: Literal["supervisor", "worker"]
+
+
 def member_key(name: str) -> str:
     return unicodedata.normalize("NFC", " ".join(name.split())).casefold()
 
@@ -39,6 +43,7 @@ def member_key(name: str) -> str:
 class TeamAuth:
     def __init__(self, raw: str | None, secure: bool):
         self.members: dict[str, Member] = {}
+        self.demo_codes: dict[str, str] = {}
         self.secure = secure
         self.digest_key = secrets.token_bytes(32)
         self.sessions: dict[str, tuple[Member, float]] = {}
@@ -145,7 +150,24 @@ def load_team_auth() -> TeamAuth:
     secure = os.environ.get("WORKUNMUTE_TEAM_SECURE_COOKIE", "false").lower()
     if secure not in {"true", "false", "1", "0"}:
         raise RuntimeError("WORKUNMUTE_TEAM_SECURE_COOKIE must be true, false, 1, or 0.")
-    return TeamAuth(os.environ.get("WORKUNMUTE_TEAM_CODES"), secure in {"true", "1"})
+    raw = os.environ.get("WORKUNMUTE_TEAM_CODES")
+    if os.environ.get("WORKUNMUTE_LOCAL_DEMO") != "1":
+        return TeamAuth(raw, secure in {"true", "1"})
+    if raw or secure in {"true", "1"}:
+        raise RuntimeError("Local demo mode requires a standalone HTTP server without team access codes.")
+    demo_codes = {role: secrets.token_urlsafe(32) for role in ("supervisor", "worker")}
+    team = TeamAuth(json.dumps({
+        demo_codes["supervisor"]: {"name": "Kiran", "role": "supervisor"},
+        demo_codes["worker"]: {"name": "Meera", "role": "worker"},
+    }), False)
+    team.demo_codes = demo_codes
+    return team
+
+
+def local_demo_available(request: Request, team: TeamAuth) -> bool:
+    return bool(team.demo_codes and request.client
+                and request.client.host in {"127.0.0.1", "::1"}
+                and request.url.hostname in {"localhost", "127.0.0.1", "::1"})
 
 
 def require_member(request: Request) -> Member | None:
@@ -170,7 +192,20 @@ def require_supervisor(member: Member | None) -> None:
 def team_status(request: Request, response: Response):
     team: TeamAuth = request.app.state.team
     response.headers["Cache-Control"] = "no-store"
-    return {"enabled": team.enabled, "member": team.current_member(request)}
+    status = {"enabled": team.enabled, "member": team.current_member(request)}
+    if local_demo_available(request, team):
+        status["demo"] = True
+    return status
+
+
+@router.post("/demo-login")
+def demo_login(request: Request, response: Response, credentials: DemoLogin):
+    team: TeamAuth = request.app.state.team
+    if not local_demo_available(request, team):
+        raise HTTPException(404, "Local demo sign-in is unavailable.")
+    member = team.sign_in(team.demo_codes[credentials.role], request, response)
+    response.headers["Cache-Control"] = "no-store"
+    return {"enabled": True, "member": member, "demo": True}
 
 
 @router.post("/login")

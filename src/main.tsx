@@ -6,7 +6,7 @@ import TeamRecords from "./TeamRecords";
 
 type Task = { id: number; title: string; worker: string; completed: number; due_date?: string | null };
 type TeamMember = { name: string; role: "supervisor" | "worker" };
-type TeamSession = { enabled: boolean; member: TeamMember | null };
+type TeamSession = { enabled: boolean; member: TeamMember | null; demo?: boolean };
 type Draft =
   | { action: "assign"; title: string; worker: string }
   | { action: "complete"; task: Task };
@@ -726,7 +726,7 @@ function App() {
   const [working, setWorking] = useState(false);
   const [message, setMessage] = useState("");
   const onExpired = useCallback(() => {
-    setSession((current) => current?.enabled ? { enabled: true, member: null } : current);
+    setSession((current) => current?.enabled ? { ...current, member: null } : current);
     setMessage("Your session ended. Sign in again to continue.");
   }, []);
 
@@ -740,12 +740,14 @@ function App() {
     return () => controller.abort();
   }, [lookup]);
 
-  async function signIn() {
-    if (!code.trim() || working) return;
+  async function signIn(role?: TeamMember["role"]) {
+    if ((!role && !code.trim()) || working) return;
     setWorking(true);
     setMessage("");
     try {
-      setSession(await api<TeamSession>("team/login", "POST", { code: code.trim() }));
+      setSession(role
+        ? await api<TeamSession>("team/demo-login", "POST", { role })
+        : await api<TeamSession>("team/login", "POST", { code: code.trim() }));
       setCode("");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not sign in. Try again.");
@@ -759,7 +761,7 @@ function App() {
     setMessage("");
     try {
       await api<void>("team/logout", "POST");
-      setSession({ enabled: true, member: null });
+      setSession((current) => current && { ...current, member: null });
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) onExpired();
       else setMessage("Could not sign out. Try again.");
@@ -779,7 +781,15 @@ function App() {
     <section className="sign-in-card" aria-labelledby="sign-in-title">
       <span className="brand"><span className="brand-mark"><AudioLines aria-hidden="true" /></span>WorkUnmute</span>
       <h1 id="sign-in-title">{session ? "Sign in to your team" : "Connecting to WorkUnmute"}</h1>
-      {session ? <form aria-busy={working} onSubmit={(event) => { event.preventDefault(); void signIn(); }}>
+      {session?.demo ? <div className="demo-sign-in" aria-busy={working}>
+        <p className="sign-in-help">Choose a demo role. To try both at once, open a private window for the second role.</p>
+        <button type="button" className="primary" disabled={working} onClick={() => void signIn("supervisor")}>
+          <ClipboardList aria-hidden="true" />Kiran · Supervisor
+        </button>
+        <button type="button" disabled={working} onClick={() => void signIn("worker")}>
+          <Check aria-hidden="true" />Meera · Worker
+        </button>
+      </div> : session ? <form aria-busy={working} onSubmit={(event) => { event.preventDefault(); void signIn(); }}>
         <p className="sign-in-help">Use the access code provided by your team supervisor.</p>
         <label htmlFor="member-code">Team access code</label>
         <input id="member-code" type="password" autoComplete="current-password" value={code}

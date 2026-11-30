@@ -43,6 +43,8 @@ Refresh http://localhost:8000, click **Use microphone**, speak, then click **Sto
 
 ## Team pilot mode
 
+For a fictional demo with one-click supervisor and worker sign-in, set `WORKUNMUTE_LOCAL_DEMO=1` and `WORKUNMUTE_DB=data/local-demo.sqlite3` before starting Uvicorn on `127.0.0.1`. Use a separate database for the demo and leave `WORKUNMUTE_TEAM_CODES` unset. Open a private browser window to try the second role in parallel.
+
 The board can require access codes for a single team. Supervisors can assign and complete tasks. Workers can view and complete tasks assigned to their configured name. Existing assignments are matched by name, regardless of case. Use fictional records for demos.
 
 To try two roles on Windows, stop the server and run this in PowerShell from the project folder:
