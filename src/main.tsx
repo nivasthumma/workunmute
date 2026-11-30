@@ -6,7 +6,12 @@ import TeamRecords from "./TeamRecords";
 
 type Task = { id: number; title: string; worker: string; completed: number; due_date?: string | null };
 type TeamMember = { name: string; role: "supervisor" | "worker" };
-type TeamSession = { enabled: boolean; member: TeamMember | null; demo?: boolean };
+type TeamSession = {
+  enabled: boolean;
+  member: TeamMember | null;
+  demo?: boolean;
+  publicDemoCodes?: Record<TeamMember["role"], string>;
+};
 type Draft =
   | { action: "assign"; title: string; worker: string }
   | { action: "complete"; task: Task };
@@ -777,6 +782,7 @@ function App() {
     </>;
   }
 
+  const publicDemoCodes = session?.publicDemoCodes;
   return <main className="sign-in">
     <section className="sign-in-card" aria-labelledby="sign-in-title">
       <span className="brand"><span className="brand-mark"><AudioLines aria-hidden="true" /></span>WorkUnmute</span>
@@ -790,7 +796,15 @@ function App() {
           <Check aria-hidden="true" />Meera · Worker
         </button>
       </div> : session ? <form aria-busy={working} onSubmit={(event) => { event.preventDefault(); void signIn(); }}>
-        <p className="sign-in-help">Use the access code provided by your team supervisor.</p>
+        {publicDemoCodes ? <div className="demo-sign-in">
+          <p className="sign-in-help">This is a shared public demo. Use fictional task, handover, and wage details.</p>
+          <button type="button" disabled={working} onClick={() => setCode(publicDemoCodes.supervisor)}>
+            Kiran · Supervisor <code>{publicDemoCodes.supervisor}</code>
+          </button>
+          <button type="button" disabled={working} onClick={() => setCode(publicDemoCodes.worker)}>
+            Meera · Worker <code>{publicDemoCodes.worker}</code>
+          </button>
+        </div> : <p className="sign-in-help">Use the access code provided by your team supervisor.</p>}
         <label htmlFor="member-code">Team access code</label>
         <input id="member-code" type="password" autoComplete="current-password" value={code}
           onChange={(event) => setCode(event.target.value)} disabled={working} required />

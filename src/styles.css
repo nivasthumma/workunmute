@@ -43,6 +43,8 @@ svg { width: 1.1em; height: 1.1em; flex: none; vertical-align: middle; }
 .sign-in-card { width: min(100%, 460px); padding: clamp(24px, 6vw, 42px); box-shadow: 0 24px 70px #100a2b66; }
 .sign-in-card h1 { margin: 22px 0 12px; font-size: clamp(2rem, 7vw, 2.65rem); line-height: 1.1; }
 .sign-in-card form, .demo-sign-in { display: grid; gap: 10px; }
+.demo-sign-in button:has(code) { flex-wrap: wrap; }
+.demo-sign-in code { font-size: .78rem; overflow-wrap: anywhere; }
 .sign-in-help { color: var(--muted); margin-bottom: 8px; }
 .sign-in-card .primary { margin-top: 4px; }
 .account-status { position: fixed; inset: auto 12px 12px auto; background: var(--surface); border: 1px solid var(--edge); border-radius: 9px; padding: 10px 14px; }

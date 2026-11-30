@@ -19,6 +19,10 @@ SESSION_SECONDS = 8 * 60 * 60
 CODE_FORMAT = re.compile(r"[A-Za-z0-9_-]{24,128}")
 TOKEN_FORMAT = re.compile(r"[A-Za-z0-9_-]{43}")
 MAX_SESSIONS = 256
+PUBLIC_DEMO_CODES = {
+    "supervisor": "workunmute-demo-supervisor",
+    "worker": "workunmute-demo-worker-meera",
+}
 router = APIRouter(prefix="/api/team")
 
 
@@ -44,6 +48,7 @@ class TeamAuth:
     def __init__(self, raw: str | None, secure: bool, database=None):
         self.members: dict[str, Member] = {}
         self.demo_codes: dict[str, str] = {}
+        self.public_demo = False
         self.secure = secure
         self.database = database
         self.digest_key = secrets.token_bytes(32)
@@ -169,11 +174,20 @@ def unique_object(pairs: list[tuple[str, object]]) -> dict:
     return result
 
 
-def load_team_auth(database=None) -> TeamAuth:
+def load_team_auth(database=None, *, public_demo=False) -> TeamAuth:
     secure = os.environ.get("WORKUNMUTE_TEAM_SECURE_COOKIE", "false").lower()
     if secure not in {"true", "false", "1", "0"}:
         raise RuntimeError("WORKUNMUTE_TEAM_SECURE_COOKIE must be true, false, 1, or 0.")
     raw = os.environ.get("WORKUNMUTE_TEAM_CODES")
+    if public_demo:
+        if not database or secure not in {"true", "1"} or os.environ.get("WORKUNMUTE_LOCAL_DEMO") == "1":
+            raise RuntimeError("Public demo mode requires an isolated Postgres schema and secure cookies.")
+        team = TeamAuth(json.dumps({
+            PUBLIC_DEMO_CODES["supervisor"]: {"name": "Kiran", "role": "supervisor"},
+            PUBLIC_DEMO_CODES["worker"]: {"name": "Meera", "role": "worker"},
+        }), True, database)
+        team.public_demo = True
+        return team
     if os.environ.get("WORKUNMUTE_LOCAL_DEMO") != "1":
         return TeamAuth(raw, secure in {"true", "1"}, database)
     if raw or database or secure in {"true", "1"}:
@@ -218,6 +232,8 @@ def team_status(request: Request, response: Response):
     status = {"enabled": team.enabled, "member": team.current_member(request)}
     if local_demo_available(request, team):
         status["demo"] = True
+    if team.public_demo:
+        status["publicDemoCodes"] = PUBLIC_DEMO_CODES
     return status
 
 
@@ -236,7 +252,10 @@ def login(request: Request, response: Response, credentials: Login):
     team: TeamAuth = request.app.state.team
     member = team.sign_in(credentials.code.get_secret_value(), request, response)
     response.headers["Cache-Control"] = "no-store"
-    return {"enabled": True, "member": member}
+    status = {"enabled": True, "member": member}
+    if team.public_demo:
+        status["publicDemoCodes"] = PUBLIC_DEMO_CODES
+    return status
 
 
 @router.post("/logout")

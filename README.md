@@ -70,6 +70,8 @@ The Vercel build serves the Vite frontend and FastAPI on the same origin. Link a
 
 Use fictional demo data. Hosted voice input uses browser speech recognition where available, with typed entry as a fallback. The local Whisper model and one-click local sign-in are for localhost.
 
+Set `WORKUNMUTE_PUBLIC_DEMO=1` to show public demo access codes on the hosted sign-in page. Public demo records and sessions live in a separate Postgres schema. Everyone using the public accounts shares those demo records, so use fictional data only.
+
 ## Handovers, wage records, and offline task updates
 
 In team mode, send a handover to another member. Only the sender and recipient can see it, and the recipient can acknowledge it. Workers can record their own wage amounts and correct an entry with a reason and a history of changes. These are personal records, separate from payroll. Use fictional entries in the pilot.
