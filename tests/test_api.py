@@ -32,6 +32,31 @@ class TaskApiTests(unittest.TestCase):
             self.assertEqual(client.post("/api/interpret", json={"text": "unclear noise"}).status_code, 422)
             self.assertEqual(client.get("/api/tasks").json(), [])
 
+    def test_interpretation_tolerates_speech_engine_output(self):
+        with TestClient(app.app) as client:
+            for title, worker in (("count stock", "Meera"), ("clean cooler", "रवि")):
+                created = client.post("/api/tasks", json={"request_id": str(uuid4()), "title": title, "worker": worker})
+                self.assertEqual(created.status_code, 201, created.text)
+            cases = (
+                ("Assign restock shelf to Mira.", {"action": "assign", "title": "restock shelf", "worker": "Meera"}),
+                ("Assign, face labels to Mohan.", {"action": "assign", "title": "face labels", "worker": "Mohan"}),
+                ("रवी को कूलर साफ करने का काम दो।", {"action": "assign", "title": "कूलर साफ करने", "worker": "रवि"}),
+            )
+            for phrase, expected in cases:
+                with self.subTest(phrase=phrase):
+                    self.assertEqual(client.post("/api/interpret", json={"text": phrase}).json(), expected)
+            for phrase in ("Mark task two as complete.", "काम दो हो गया।", "పని రెండు పూర్తయింది"):
+                with self.subTest(phrase=phrase):
+                    result = client.post("/api/interpret", json={"text": phrase})
+                    self.assertEqual(result.status_code, 200, result.text)
+                    self.assertEqual(result.json()["task"]["id"], 2)
+
+    def test_voice_prompt_uses_team_names_and_script(self):
+        self.assertEqual(app.voice_prompt("en", []), "Task 4 done.")
+        self.assertEqual(app.voice_prompt("en", ["Meera", "Ravi"]),
+                         "Team: Meera, Ravi. Assign stock count to Meera. Task 4 done.")
+        self.assertTrue(app.voice_prompt("hi", ["मीरा"]).startswith("टीम: मीरा।"))
+
     def test_retry_completion_and_restart(self):
         draft = {"request_id": str(uuid4()), "title": "Restock cabinet", "worker": "Meera"}
         with TestClient(app.app) as client:

@@ -133,18 +133,65 @@ COMPLETE = (
 )
 DIGITS = str.maketrans("०१२३४५६७८९౦౧౨౩౪౫౬౭౮౯", "01234567890123456789")
 MAX_TASK_ID = 2**63 - 1
+# Speech engines often write small task numbers as words ("task two", "काम दो", "పని రెండు").
+NUMBER_WORDS = {
+    "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+    "एक": 1, "दो": 2, "तीन": 3, "चार": 4, "पांच": 5, "पाँच": 5, "छह": 6, "छः": 6, "सात": 7, "आठ": 8, "नौ": 9, "दस": 10,
+    "ఒకటి": 1, "ఒక": 1, "రెండు": 2, "మూడు": 3, "నాలుగు": 4, "ఐదు": 5, "ఆరు": 6, "ఏడు": 7, "ఎనిమిది": 8,
+    "తొమ్మిది": 9, "పది": 10,
+}
+TASK_NUMBER_WORD = re.compile(r"(?<!\S)(task|काम|పని) (\S+)", re.IGNORECASE)
+PUNCTUATION = re.compile(r"[,;:!?।॥\"“”‘’()]+|\.(?=\s|$)")
+# Treat long and short vowels alike so "Mira" matches "Meera" and "रवी" matches "रवि".
+NAME_SOUNDS = (("ee", "i"), ("ea", "i"), ("ii", "i"), ("oo", "u"), ("uu", "u"), ("aa", "a"), ("w", "v"),
+               ("ी", "ि"), ("ू", "ु"), ("ీ", "ి"), ("ూ", "ు"))
+
+
+def clean_phrase(text):
+    return " ".join(PUNCTUATION.sub(" ", text).split())
+
+
+def number_words_to_digits(phrase):
+    def swap(match):
+        number = NUMBER_WORDS.get(match[2].casefold())
+        return f"{match[1]} {number}" if number else match[0]
+    return TASK_NUMBER_WORD.sub(swap, phrase)
+
+
+def name_sound(name):
+    key = member_key(name)
+    for spelling, sound in NAME_SOUNDS:
+        key = key.replace(spelling, sound)
+    return key
+
+
+def known_names(team, member=None):
+    """Team member names plus assignees visible to this member, for speech prompts and name matching."""
+    names = {record.name for record in team.members.values()} if team.enabled else set()
+    visibility, args = task_visibility(member)
+    with database() as db:
+        names.update(row["worker"] for row in db.execute(
+            f"SELECT DISTINCT worker FROM tasks WHERE {visibility} ORDER BY worker LIMIT 50", args))
+    return sorted(names, key=str.casefold)
+
+
+def match_known_name(spoken, names):
+    sound = name_sound(spoken)
+    matches = {name for name in names if name_sound(name) == sound}
+    return matches.pop() if len(matches) == 1 else spoken
 
 @app.post("/api/interpret")
-def interpret(transcript: Transcript, member: Member | None = Depends(require_member)):
-    phrase = " ".join(transcript.text.split()).strip(" .!?।")
+def interpret(transcript: Transcript, request: Request, member: Member | None = Depends(require_member)):
+    phrase = clean_phrase(transcript.text)
     for pattern in ASSIGN:
         match = re.fullmatch(pattern, phrase, re.IGNORECASE)
         if match:
             fields = match.groupdict()
             if len(fields["title"]) <= 140 and len(fields["worker"]) <= 60:
                 require_supervisor(member)
+                fields["worker"] = match_known_name(fields["worker"], known_names(request.app.state.team, member))
                 return {"action": "assign", **fields}
-    completion_phrase = phrase.translate(DIGITS)
+    completion_phrase = number_words_to_digits(phrase.translate(DIGITS))
     for pattern in COMPLETE:
         match = re.fullmatch(pattern, completion_phrase, re.IGNORECASE)
         if match:
@@ -227,14 +274,30 @@ def local_voice_model():
         raise RuntimeError("WORKUNMUTE_VOICE_MODEL must point to a local model directory")
     return WhisperModel(VOICE_MODEL, device="cpu", compute_type="int8", local_files_only=True)
 
-def transcribe_recording(audio, language):
+VOICE_PROMPTS = {
+    "en": ("Team: {names}.", "Assign stock count to {name}. Task 4 done.", "Task 4 done."),
+    "hi": ("टीम: {names}।", "{name} को गिनती का काम दो। काम 4 हो गया।", "काम 4 हो गया।"),
+    "te": ("టీమ్: {names}.", "{name} కి లెక్కింపు పని ఇవ్వండి. పని 4 పూర్తయింది.", "పని 4 పూర్తయింది."),
+}
+
+
+def voice_prompt(language, names):
+    """Prime Whisper with the team's names and the command style, in the language's own script."""
+    team, example, fallback = VOICE_PROMPTS[language]
+    if not names:
+        return fallback
+    return f"{team.format(names=', '.join(names[:20]))} {example.format(name=names[0])}"
+
+
+def transcribe_recording(audio, language, prompt=None):
     with VOICE_LOCK:
         model = local_voice_model()
-        segments, _ = model.transcribe(io.BytesIO(audio), language=language, beam_size=1, vad_filter=True)
+        segments, _ = model.transcribe(io.BytesIO(audio), language=language, beam_size=1, vad_filter=True,
+                                       initial_prompt=prompt)
         return " ".join(segment.text.strip() for segment in segments).strip()
 
-@app.post("/api/voice/transcribe", dependencies=[Depends(require_member)])
-async def local_transcription(request: Request, language: str):
+@app.post("/api/voice/transcribe")
+async def local_transcription(request: Request, language: str, member: Member | None = Depends(require_member)):
     if not VOICE_MODEL:
         raise HTTPException(503, "Local transcription is disabled. See the WorkUnmute setup instructions.")
     if language not in VOICE_LANGUAGES:
@@ -250,7 +313,9 @@ async def local_transcription(request: Request, language: str):
     if not recording:
         raise HTTPException(422, "No audio was recorded. Try again.")
     try:
-        text = await run_in_threadpool(transcribe_recording, recording, VOICE_LANGUAGES[language])
+        names = await run_in_threadpool(known_names, request.app.state.team, member)
+        text = await run_in_threadpool(transcribe_recording, recording, VOICE_LANGUAGES[language],
+                                       voice_prompt(VOICE_LANGUAGES[language], names))
     except Exception:
         logging.getLogger(__name__).exception("Local transcription failed")
         raise HTTPException(503, "Local transcription failed. Check the WorkUnmute server log.")

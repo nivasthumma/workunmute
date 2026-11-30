@@ -1,7 +1,39 @@
-const languages: Record<string, string> = { "en-IN": "english", "hi-IN": "hindi", "te-IN": "telugu" };
+const languages: Record<string, { name: string; code: string }> = {
+  "en-IN": { name: "english", code: "en" },
+  "hi-IN": { name: "hindi", code: "hi" },
+  "te-IN": { name: "telugu", code: "te" },
+};
+// Keep in step with VOICE_PROMPTS in app.py.
+const prompts: Record<string, [string, string, string]> = {
+  en: ["Team: {names}.", "Assign stock count to {name}. Task 4 done.", "Task 4 done."],
+  hi: ["टीम: {names}।", "{name} को गिनती का काम दो। काम 4 हो गया।", "काम 4 हो गया।"],
+  te: ["టీమ్: {names}.", "{name} కి లెక్కింపు పని ఇవ్వండి. పని 4 పూర్తయింది.", "పని 4 పూర్తయింది."],
+};
+
+export function voicePrompt(code: string, names: string[]) {
+  const [team, example, fallback] = prompts[code] ?? prompts.en;
+  if (!names.length) return fallback;
+  return `${team.replace("{names}", names.slice(0, 20).join(", "))} ${example.replace("{name}", names[0])}`;
+}
 let speechWorker: Worker | undefined;
 
-export async function transcribeInBrowser(audio: Blob, language: string, signal: AbortSignal): Promise<string> {
+export const browserWhisperSupported = typeof Worker !== "undefined" && typeof WebAssembly !== "undefined"
+  && typeof AudioContext !== "undefined" && typeof MediaRecorder !== "undefined" && !!navigator.mediaDevices?.getUserMedia;
+
+function whisperWorker() {
+  return speechWorker ??= new Worker(new URL("./whisper.worker.ts", import.meta.url), { type: "module" });
+}
+
+/** Start downloading and loading the model while the person is still speaking. */
+export function warmUpWhisper() {
+  try {
+    whisperWorker().postMessage({ warm: true });
+  } catch {
+    // The transcription call reports the failure and triggers the fallback.
+  }
+}
+
+export async function transcribeInBrowser(audio: Blob, language: string, names: string[], signal: AbortSignal): Promise<string> {
   const context = new AudioContext({ sampleRate: 16000 });
   let samples: Float32Array;
   try {
@@ -15,7 +47,7 @@ export async function transcribeInBrowser(audio: Blob, language: string, signal:
     await context.close();
   }
   signal.throwIfAborted();
-  const worker = speechWorker ??= new Worker(new URL("./whisper.worker.ts", import.meta.url), { type: "module" });
+  const worker = whisperWorker();
   return new Promise((resolve, reject) => {
     const cleanUp = () => {
       window.clearTimeout(timeout);
@@ -30,7 +62,7 @@ export async function transcribeInBrowser(audio: Blob, language: string, signal:
     };
     const fail = () => {
       stop();
-      reject(new Error("Could not load or run the browser speech model. Check the model download connection or type your request."));
+      reject(new Error("Whisper could not load or run in this browser."));
     };
     const abort = () => {
       stop();
@@ -44,6 +76,7 @@ export async function transcribeInBrowser(audio: Blob, language: string, signal:
       resolve(data.text ?? "");
     };
     worker.onerror = fail;
-    worker.postMessage({ samples, language: languages[language] ?? "english" }, [samples.buffer]);
+    const { name, code } = languages[language] ?? languages["en-IN"];
+    worker.postMessage({ samples, language: name, code, prompt: voicePrompt(code, names) }, [samples.buffer]);
   });
 }

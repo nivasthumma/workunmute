@@ -40,6 +40,20 @@ window.SpeechRecognition = class {
 };
 """
 
+MOCK_RECORDER = """
+window.Worker = class { constructor() { throw new Error("Whisper model download blocked in tests"); } };
+navigator.mediaDevices.getUserMedia = () => Promise.resolve({ getTracks: () => [] });
+window.MediaRecorder = class {
+    constructor() { this.state = "inactive"; this.mimeType = "audio/webm"; }
+    start() { this.state = "recording"; }
+    stop() {
+        this.state = "inactive";
+        this.ondataavailable({ data: new Blob(["not audio"], { type: "audio/webm" }) });
+        this.onstop();
+    }
+};
+"""
+
 
 def run_browser(url):
     with sync_playwright() as playwright, httpx.Client(base_url=url, trust_env=False) as api:
@@ -48,6 +62,7 @@ def run_browser(url):
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.add_init_script(MOCK_SPEECH)
+        page.add_init_script(MOCK_RECORDER)
         page.goto(url)
 
         transcript = page.get_by_label("Say or type your request")
@@ -58,6 +73,22 @@ def run_browser(url):
         def speak(value, button_name):
             page.evaluate("(value) => window.testSpeech.input = value", value)
             page.get_by_role("button", name=button_name).click()
+
+        # Whisper is the default engine; when it cannot run, the desk falls back to browser speech.
+        expect(page.get_by_text("Voice: Whisper in this browser")).to_be_visible()
+        language = page.locator(".topbar select")
+        language.select_option("hi-IN")
+        expect(page.get_by_text("more accurate for Hindi and Telugu")).to_be_visible()
+        language.select_option("en-IN")
+        expect(page.get_by_text("Voice: Whisper in this browser")).to_be_visible()
+        page.get_by_role("button", name="Use microphone").click()
+        page.get_by_role("button", name="Stop microphone").click()
+        expect(status).to_contain_text("Switched to browser speech recognition")
+        expect(page.get_by_text("Voice: browser speech recognition")).to_be_visible()
+        page.get_by_role("button", name="Use Whisper").click()
+        expect(page.get_by_text("Voice: Whisper in this browser")).to_be_visible()
+        page.get_by_role("button", name="Use browser speech instead").click()
+        expect(page.get_by_text("Voice: browser speech recognition")).to_be_visible()
 
         page.get_by_role("button", name="Try an example").click()
         expect(transcript).to_have_value("Assign restock shelf to Meera")
