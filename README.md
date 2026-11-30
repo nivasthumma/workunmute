@@ -64,6 +64,12 @@ At [localhost:8000](http://localhost:8000), enter the value of `$supervisor` in 
 
 This pilot uses server-configured access codes for one team. For a deployment beyond localhost, use HTTPS with `WORKUNMUTE_TEAM_SECURE_COOKIE=true` and provide a production identity and account recovery flow before using real workforce data.
 
+### Hosted demo on Vercel
+
+The Vercel build serves the Vite frontend and FastAPI on the same origin. Link a Postgres database and configure `DATABASE_URL`, private `WORKUNMUTE_TEAM_CODES`, and `WORKUNMUTE_TEAM_SECURE_COOKIE=true` in the deployment environment. Hosted records and sessions use Postgres. The local Docker workflow uses SQLite without these variables.
+
+Use fictional demo data. Hosted voice input uses browser speech recognition where available, with typed entry as a fallback. The local Whisper model and one-click local sign-in are for localhost.
+
 ## Handovers, wage records, and offline task updates
 
 In team mode, send a handover to another member. Only the sender and recipient can see it, and the recipient can acknowledge it. Workers can record their own wage amounts and correct an entry with a reason and a history of changes. These are personal records, separate from payroll. Use fictional entries in the pilot.

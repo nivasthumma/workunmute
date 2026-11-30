@@ -1,4 +1,7 @@
 .env
+.env.local
+.vercel/
+output/
 node_modules/
 dist/
 data/

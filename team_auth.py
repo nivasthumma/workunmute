@@ -41,10 +41,11 @@ def member_key(name: str) -> str:
 
 
 class TeamAuth:
-    def __init__(self, raw: str | None, secure: bool):
+    def __init__(self, raw: str | None, secure: bool, database=None):
         self.members: dict[str, Member] = {}
         self.demo_codes: dict[str, str] = {}
         self.secure = secure
+        self.database = database
         self.digest_key = secrets.token_bytes(32)
         self.sessions: dict[str, tuple[Member, float]] = {}
         self.lock = Lock()
@@ -99,13 +100,24 @@ class TeamAuth:
         if member is None:
             raise HTTPException(401, "That team code is invalid.")
         token = secrets.token_urlsafe(32)
-        now = time.monotonic()
         self.revoke(request)
-        with self.lock:
-            self.sessions = {key: session for key, session in self.sessions.items() if session[1] > now}
-            if len(self.sessions) >= MAX_SESSIONS:
-                raise HTTPException(503, "The team board has too many active sessions.")
-            self.sessions[self.session_key(token)] = (member, now + SESSION_SECONDS)
+        key = self.session_key(token)
+        if self.database:
+            now = int(time.time())
+            with self.database() as db:
+                db.execute("SELECT pg_advisory_xact_lock(64531572)")
+                db.execute("DELETE FROM team_sessions WHERE expires <= ?", (now,))
+                if db.execute("SELECT COUNT(*) AS total FROM team_sessions").fetchone()["total"] >= MAX_SESSIONS:
+                    raise HTTPException(503, "The team board has too many active sessions.")
+                db.execute("INSERT INTO team_sessions VALUES (?, ?, ?, ?)",
+                           (key, member.name, member.role, now + SESSION_SECONDS))
+        else:
+            now = time.monotonic()
+            with self.lock:
+                self.sessions = {key: session for key, session in self.sessions.items() if session[1] > now}
+                if len(self.sessions) >= MAX_SESSIONS:
+                    raise HTTPException(503, "The team board has too many active sessions.")
+                self.sessions[key] = (member, now + SESSION_SECONDS)
         response.set_cookie(
             COOKIE,
             token,
@@ -122,6 +134,12 @@ class TeamAuth:
         if not TOKEN_FORMAT.fullmatch(token):
             return None
         key = self.session_key(token)
+        if self.database:
+            with self.database() as db:
+                record = db.execute("SELECT name, role FROM team_sessions WHERE token_hash = ? AND expires > ?",
+                                    (key, int(time.time()))).fetchone()
+            member = Member(**record) if record else None
+            return member if member in self.members.values() else None
         with self.lock:
             session = self.sessions.get(key)
             if session is None:
@@ -135,8 +153,13 @@ class TeamAuth:
     def revoke(self, request: Request) -> None:
         token = request.cookies.get(COOKIE, "")
         if TOKEN_FORMAT.fullmatch(token):
-            with self.lock:
-                self.sessions.pop(self.session_key(token), None)
+            key = self.session_key(token)
+            if self.database:
+                with self.database() as db:
+                    db.execute("DELETE FROM team_sessions WHERE token_hash = ?", (key,))
+            else:
+                with self.lock:
+                    self.sessions.pop(key, None)
 
 
 def unique_object(pairs: list[tuple[str, object]]) -> dict:
@@ -146,14 +169,14 @@ def unique_object(pairs: list[tuple[str, object]]) -> dict:
     return result
 
 
-def load_team_auth() -> TeamAuth:
+def load_team_auth(database=None) -> TeamAuth:
     secure = os.environ.get("WORKUNMUTE_TEAM_SECURE_COOKIE", "false").lower()
     if secure not in {"true", "false", "1", "0"}:
         raise RuntimeError("WORKUNMUTE_TEAM_SECURE_COOKIE must be true, false, 1, or 0.")
     raw = os.environ.get("WORKUNMUTE_TEAM_CODES")
     if os.environ.get("WORKUNMUTE_LOCAL_DEMO") != "1":
-        return TeamAuth(raw, secure in {"true", "1"})
-    if raw or secure in {"true", "1"}:
+        return TeamAuth(raw, secure in {"true", "1"}, database)
+    if raw or database or secure in {"true", "1"}:
         raise RuntimeError("Local demo mode requires a standalone HTTP server without team access codes.")
     demo_codes = {role: secrets.token_urlsafe(32) for role in ("supervisor", "worker")}
     team = TeamAuth(json.dumps({

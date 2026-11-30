@@ -6,3 +6,5 @@ data/
 __pycache__/
 
 workunmute-backup*.sqlite3
+.vercel/
+.env.local
