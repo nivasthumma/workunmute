@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { Activity, ArrowRight, AudioLines, Check, CircleCheck, ClipboardList, Clock3, KeyRound, LayoutList, LockKeyhole, Mic, NotebookPen, Search, Square, Volume2 } from "lucide-react";
 import "./styles.css";
 import TeamRecords from "./TeamRecords";
+import { transcribeInBrowser } from "./browserTranscription";
 
 type Task = { id: number; title: string; worker: string; completed: number; due_date?: string | null };
 type TeamMember = { name: string; role: "supervisor" | "worker" };
@@ -132,6 +133,7 @@ function Workspace({ member, onExpired, onLogout, signingOut }: {
   const [busy, setBusy] = useState(false);
   const [listening, setListening] = useState(false);
   const [localVoice, setLocalVoice] = useState(false);
+  const [browserWhisper, setBrowserWhisper] = useState(false);
   const [offlineOffer, setOfflineOffer] = useState(false);
   const [offlinePreparing, setOfflinePreparing] = useState(false);
   const [offlineLocales, setOfflineLocales] = useState<Record<string, string>>({});
@@ -337,7 +339,7 @@ function Workspace({ member, onExpired, onLogout, signingOut }: {
     }
   }
 
-  async function recordLocally() {
+  async function recordLocally(useWhisper = browserWhisper) {
     if (localSession.current || micCleanup.current || activeRecognition.current) return;
     if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
       setMessage("Local recording needs a supported browser on localhost or HTTPS.");
@@ -394,14 +396,26 @@ function Workspace({ member, onExpired, onLogout, signingOut }: {
         setRecording("transcribing");
         try {
           const type = chunks[0]?.type || recorder?.mimeType || "audio/webm";
-          const response = await fetch(`/api/voice/transcribe?language=${encodeURIComponent(language)}`, {
-            method: "POST",
-            body: new Blob(chunks, { type }),
-            headers: { "X-WorkUnmute-Member": encodeURIComponent(expectedMember) },
-            signal: controller.signal,
-          });
-          const result = await readApi<{ text: string }>(response);
-          setTranscript(result.text);
+          const audio = new Blob(chunks, { type });
+          let text: string;
+          if (useWhisper) {
+            setMessage("Loading Whisper if needed and transcribing in this browser. The first run can take a minute or more.");
+            text = await transcribeInBrowser(audio, language, controller.signal);
+          } else {
+            const response = await fetch(`/api/voice/transcribe?language=${encodeURIComponent(language)}`, {
+              method: "POST",
+              body: audio,
+              headers: { "X-WorkUnmute-Member": encodeURIComponent(expectedMember) },
+              signal: controller.signal,
+            });
+            text = (await readApi<{ text: string }>(response)).text;
+          }
+          if (controller.signal.aborted) return;
+          if (!text.trim() || text.length > 300) {
+            setMessage("Try a short, clear request or type it instead.");
+            return;
+          }
+          setTranscript(text);
           setMessage("Check the transcript before reviewing.");
         } catch (error) {
           if (!controller.signal.aborted) {
@@ -499,9 +513,9 @@ function Workspace({ member, onExpired, onLogout, signingOut }: {
         "no-speech": "No speech was detected. Check the selected input and try speaking closer to the microphone.",
         "language-not-supported": "The speech recognition service does not support the selected language.",
       };
-      if (error === "network" && !offlineLocale && SpeechRecognition.available) {
+      if (error === "network" && !offlineLocale) {
         setOfflineOffer(true);
-        setMessage("The browser's online speech service is unavailable. Try on-device speech or type your request.");
+        setMessage("The browser's online speech service is unavailable. Try Whisper or type your request.");
       } else {
         setMessage(`${guidance[error] ?? "Voice recognition could not finish. You can type your request."} (${error || "unknown"})`);
       }
@@ -669,16 +683,20 @@ function Workspace({ member, onExpired, onLogout, signingOut }: {
               <span>{transcript.length}/300</span>
             </div>
             <div className="buttons">
-              <button className="mic-button" type="button" onClick={localVoice
-                  ? recording === "active" ? () => localSession.current?.stop() : recordLocally
+              <button className="mic-button" type="button" onClick={localVoice || browserWhisper
+                  ? recording === "active" ? () => localSession.current?.stop() : () => void recordLocally()
                   : listening ? stopListening : listen}
-                disabled={(!localVoice && !SpeechRecognition) || busy || !!pending || testingMic || offlinePreparing || recording === "starting" || recording === "transcribing"}>
+                disabled={(!localVoice && !browserWhisper && !SpeechRecognition) || busy || !!pending || testingMic || offlinePreparing || recording === "starting" || recording === "transcribing"}>
                 {(listening && !pending) || recording === "active" ? <><Square aria-hidden="true" />Stop microphone</> : <><Mic aria-hidden="true" />Use microphone</>}
               </button>
               <button className="primary" disabled={!transcript.trim() || busy || listening || recordingBusy || !!pending || loading || testingMic}>Review request <ArrowRight aria-hidden="true" /></button>
             </div>
-            {localVoice && <small>Local recording stops after 30 seconds or when you click Stop microphone.</small>}
-            {!localVoice && !SpeechRecognition && <small>Speech input is unavailable in this browser. Type to continue.</small>}
+            {(localVoice || browserWhisper) && <small>Click Stop microphone when finished. Recording stops automatically after 30 seconds.</small>}
+            {!pending && !localVoice && !browserWhisper && <button type="button"
+              disabled={busy || listening || offlinePreparing || testingMic} onClick={() => {
+                setBrowserWhisper(true);
+                void recordLocally(true);
+              }}>Record with Whisper</button>}
           </form>
           {testingMic && <div className="review">
             {micTest === "starting" ? <p>Waiting for microphone access…</p> : <>
@@ -709,14 +727,14 @@ function Workspace({ member, onExpired, onLogout, signingOut }: {
             <div className="buttons">
               <button disabled={busy} onClick={cancelReview}>Cancel or edit</button>
               <button className="primary" disabled={busy} onClick={confirm}><Check aria-hidden="true" />Confirm</button>
-              {!localVoice && SpeechRecognition && <button disabled={busy || offlinePreparing} onClick={listening ? stopListening : listen}>
+              {!localVoice && !browserWhisper && SpeechRecognition && <button disabled={busy || offlinePreparing} onClick={listening ? stopListening : listen}>
                 <Volume2 aria-hidden="true" />{listening ? "Stop microphone" : "Answer by voice"}
               </button>}
             </div>
-            {!localVoice && SpeechRecognition && <small>Say “{prompt.yes}” to save or “{prompt.no}” to cancel.</small>}
+            {!localVoice && !browserWhisper && SpeechRecognition && <small>Say “{prompt.yes}” to save or “{prompt.no}” to cancel.</small>}
           </div>}
           <p role="status" className="feedback">{message}</p>
-          {offlineOffer && !offlineLocales[language] && <button type="button" disabled={offlinePreparing || listening || busy || testingMic} onClick={() => void prepareOfflineSpeech()}>
+          {offlineOffer && !browserWhisper && SpeechRecognition?.available && !offlineLocales[language] && <button type="button" disabled={offlinePreparing || listening || busy || testingMic} onClick={() => void prepareOfflineSpeech()}>
             {offlinePreparing ? "Setting up on-device speech…" : "Try on-device speech"}
           </button>}
           </div>

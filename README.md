@@ -68,7 +68,7 @@ This pilot uses server-configured access codes for one team. For a deployment be
 
 The Vercel build serves the Vite frontend and FastAPI on the same origin. Link a Postgres database and configure `DATABASE_URL`, private `WORKUNMUTE_TEAM_CODES`, and `WORKUNMUTE_TEAM_SECURE_COOKIE=true` in the deployment environment. Hosted records and sessions use Postgres. The local Docker workflow uses SQLite without these variables.
 
-Use fictional demo data. Hosted voice input uses browser speech recognition where available, with typed entry as a fallback. The local Whisper model and one-click local sign-in are for localhost.
+Use fictional demo data. Hosted voice input supports browser speech recognition, **Record with Whisper**, and typed entry. The first Whisper run downloads a model. The browser transcribes the audio on the device. The optional Python speech model and one-click local sign-in are for localhost.
 
 Set `WORKUNMUTE_PUBLIC_DEMO=1` to show public demo access codes on the hosted sign-in page. Public demo records and sessions live in a separate Postgres schema. Everyone using the public accounts shares those demo records, so use fictional data only.
 

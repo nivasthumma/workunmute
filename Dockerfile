@@ -1,7 +1,7 @@
 FROM node:24-slim AS frontend
 WORKDIR /app
 COPY package*.json ./
-RUN npm ci
+RUN ONNXRUNTIME_NODE_INSTALL=skip npm ci
 COPY index.html tsconfig.json ./
 COPY src ./src
 RUN npm run build
