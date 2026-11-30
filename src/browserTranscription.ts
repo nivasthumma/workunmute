@@ -51,6 +51,11 @@ function whisperWorker() {
       setStatus({ state: "error", percent: 0 });
     }
   });
+  // If the worker script itself cannot load (offline, blocked), report it instead of showing 0% forever.
+  worker.addEventListener("error", () => {
+    if (speechWorker === worker) speechWorker = undefined;
+    setStatus({ state: "error", percent: 0 });
+  });
   speechWorker = worker;
   return worker;
 }
