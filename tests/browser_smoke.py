@@ -17,7 +17,14 @@ Object.defineProperty(window, "speechSynthesis", { value: {
     cancel() {}
 }});
 window.SpeechRecognition = class {
+    static available({ langs }) {
+        if (langs[0] === "en-IN") return Promise.resolve("unavailable");
+        return Promise.resolve("downloadable");
+    }
+    static install() { return Promise.resolve(true); }
     start() {
+        window.testSpeech.local = this.processLocally === true;
+        window.testSpeech.language = this.lang;
         setTimeout(() => {
             if (this.aborted) return;
             const next = window.testSpeech.input;
@@ -57,12 +64,17 @@ def run_browser(url):
 
         speak({"error": "not-allowed"}, "Use microphone")
         expect(status).to_contain_text("Microphone access is unavailable")
+        speak({"error": "network"}, "Use microphone")
+        expect(status).to_contain_text("online speech service is unavailable")
+        page.get_by_role("button", name="Try on-device speech").click()
+        expect(status).to_contain_text("English (US) pack")
         transcript.fill("Unclear noise")
         review.click()
         expect(status).to_contain_text("Try")
 
         speak("Assign restock shelf to Meera", "Use microphone")
         expect(transcript).to_have_value("Assign restock shelf to Meera")
+        assert page.evaluate("window.testSpeech.local && window.testSpeech.language === 'en-US'")
         review.click()
         expect(confirmation).to_be_visible()
         assert page.evaluate("window.testSpeech.output").startswith("Assign")

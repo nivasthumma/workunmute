@@ -18,6 +18,7 @@ type Draft =
 
 interface Recognition {
   lang: string;
+  processLocally?: boolean;
   onresult: (event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void;
   onerror: (event: { error: string }) => void;
   onend: () => void;
@@ -25,9 +26,16 @@ interface Recognition {
   abort(): void;
 }
 
+type RecognitionOptions = { langs: string[]; processLocally: true };
+type RecognitionConstructor = {
+  new (): Recognition;
+  available?(options: RecognitionOptions): Promise<"available" | "downloadable" | "downloading" | "unavailable">;
+  install?(options: RecognitionOptions): Promise<boolean>;
+};
+
 const browser = window as Window & {
-  SpeechRecognition?: new () => Recognition;
-  webkitSpeechRecognition?: new () => Recognition;
+  SpeechRecognition?: RecognitionConstructor;
+  webkitSpeechRecognition?: RecognitionConstructor;
 };
 const SpeechRecognition = browser.SpeechRecognition ?? browser.webkitSpeechRecognition;
 
@@ -124,6 +132,9 @@ function Workspace({ member, onExpired, onLogout, signingOut }: {
   const [busy, setBusy] = useState(false);
   const [listening, setListening] = useState(false);
   const [localVoice, setLocalVoice] = useState(false);
+  const [offlineOffer, setOfflineOffer] = useState(false);
+  const [offlinePreparing, setOfflinePreparing] = useState(false);
+  const [offlineLocales, setOfflineLocales] = useState<Record<string, string>>({});
   const [recording, setRecording] = useState<"idle" | "starting" | "active" | "transcribing">("idle");
   const localSession = useRef<{ stop: () => void; cancel: () => void } | null>(null);
   const recordingBusy = recording !== "idle";
@@ -412,11 +423,48 @@ function Workspace({ member, onExpired, onLogout, signingOut }: {
     }
   }
 
+  async function prepareOfflineSpeech() {
+    if (!SpeechRecognition?.available || offlinePreparing) return;
+    setOfflinePreparing(true);
+    setMessage("Checking for an on-device speech language pack…");
+    try {
+      const options: RecognitionOptions = { langs: [language], processLocally: true };
+      let availability = await SpeechRecognition.available(options);
+      if (availability === "unavailable" && language === "en-IN") {
+        options.langs = ["en-US"];
+        availability = await SpeechRecognition.available(options);
+      }
+      if (availability === "unavailable") {
+        setMessage("This browser has no on-device speech pack for this language. You can type your request.");
+        return;
+      }
+      if (availability !== "available") {
+        setMessage("Downloading the speech pack in your browser…");
+        if (!await SpeechRecognition.install?.(options)) {
+          setMessage("The speech pack could not be installed. Try again later or type your request.");
+          return;
+        }
+      }
+      const locale = options.langs[0];
+      setOfflineLocales((current) => ({ ...current, [language]: locale }));
+      setOfflineOffer(false);
+      setMessage(locale === language
+        ? "On-device speech is ready. Start the microphone again."
+        : "On-device speech is ready using the English (US) pack. Start the microphone again.");
+    } catch {
+      setMessage("This browser could not set up on-device speech. You can type your request.");
+    } finally {
+      setOfflinePreparing(false);
+    }
+  }
+
   function listen() {
-    if (!SpeechRecognition || activeRecognition.current || micCleanup.current) return;
+    if (!SpeechRecognition || activeRecognition.current || micCleanup.current || offlinePreparing) return;
     window.speechSynthesis?.cancel();
     const recognition = new SpeechRecognition();
-    recognition.lang = language;
+    const offlineLocale = offlineLocales[language];
+    recognition.lang = offlineLocale ?? language;
+    if (offlineLocale) recognition.processLocally = true;
     let handled = false;
     recognition.onresult = ({ results }) => {
       if (activeRecognition.current !== recognition || handled) return;
@@ -451,7 +499,12 @@ function Workspace({ member, onExpired, onLogout, signingOut }: {
         "no-speech": "No speech was detected. Check the selected input and try speaking closer to the microphone.",
         "language-not-supported": "The speech recognition service does not support the selected language.",
       };
-      setMessage(`${guidance[error] ?? "Voice recognition could not finish. You can type your request."} (${error || "unknown"})`);
+      if (error === "network" && !offlineLocale && SpeechRecognition.available) {
+        setOfflineOffer(true);
+        setMessage("The browser's online speech service is unavailable. Try on-device speech or type your request.");
+      } else {
+        setMessage(`${guidance[error] ?? "Voice recognition could not finish. You can type your request."} (${error || "unknown"})`);
+      }
       stopListening();
     };
     recognition.onend = () => {
@@ -558,7 +611,7 @@ function Workspace({ member, onExpired, onLogout, signingOut }: {
         <a className="brand" href="#top" onClick={() => setView(workerView ? "board" : "voice")}><span className="brand-mark"><AudioLines aria-hidden="true" /></span>WorkUnmute</a>
         <div className="workspace-account">
         <label>Voice language
-          <select value={language} disabled={busy || listening || recordingBusy || !!pending} onChange={(event) => setLanguage(event.target.value)}>
+          <select value={language} disabled={busy || listening || recordingBusy || !!pending || offlinePreparing} onChange={(event) => setLanguage(event.target.value)}>
             <option value="en-IN">English (India)</option>
             <option value="hi-IN">हिन्दी</option>
             <option value="te-IN">తెలుగు</option>
@@ -619,7 +672,7 @@ function Workspace({ member, onExpired, onLogout, signingOut }: {
               <button className="mic-button" type="button" onClick={localVoice
                   ? recording === "active" ? () => localSession.current?.stop() : recordLocally
                   : listening ? stopListening : listen}
-                disabled={(!localVoice && !SpeechRecognition) || busy || !!pending || testingMic || recording === "starting" || recording === "transcribing"}>
+                disabled={(!localVoice && !SpeechRecognition) || busy || !!pending || testingMic || offlinePreparing || recording === "starting" || recording === "transcribing"}>
                 {(listening && !pending) || recording === "active" ? <><Square aria-hidden="true" />Stop microphone</> : <><Mic aria-hidden="true" />Use microphone</>}
               </button>
               <button className="primary" disabled={!transcript.trim() || busy || listening || recordingBusy || !!pending || loading || testingMic}>Review request <ArrowRight aria-hidden="true" /></button>
@@ -656,13 +709,16 @@ function Workspace({ member, onExpired, onLogout, signingOut }: {
             <div className="buttons">
               <button disabled={busy} onClick={cancelReview}>Cancel or edit</button>
               <button className="primary" disabled={busy} onClick={confirm}><Check aria-hidden="true" />Confirm</button>
-              {!localVoice && SpeechRecognition && <button disabled={busy} onClick={listening ? stopListening : listen}>
+              {!localVoice && SpeechRecognition && <button disabled={busy || offlinePreparing} onClick={listening ? stopListening : listen}>
                 <Volume2 aria-hidden="true" />{listening ? "Stop microphone" : "Answer by voice"}
               </button>}
             </div>
             {!localVoice && SpeechRecognition && <small>Say “{prompt.yes}” to save or “{prompt.no}” to cancel.</small>}
           </div>}
           <p role="status" className="feedback">{message}</p>
+          {offlineOffer && !offlineLocales[language] && <button type="button" disabled={offlinePreparing || listening || busy || testingMic} onClick={() => void prepareOfflineSpeech()}>
+            {offlinePreparing ? "Setting up on-device speech…" : "Try on-device speech"}
+          </button>}
           </div>
         </section>
         <section id="board" tabIndex={-1} aria-labelledby="board-title" className="board-panel">
